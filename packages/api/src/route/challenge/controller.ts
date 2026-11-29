@@ -4,11 +4,12 @@ import { validated } from '@glass-cannon/typebox';
 import { Type } from '@sinclair/typebox';
 
 import { loggerDecorator } from '@/middleware/logger';
+import type { AuthMiddleware } from '@/route/auth/middleware';
 
 import {
   ChallengeWithUser,
   ChallengeWithUserAndTestCases,
-  CreateChallenge,
+  CreateChallengeBody,
   UpdateChallenge,
   Challenge,
 } from './data';
@@ -17,6 +18,7 @@ import type { ChallengeService } from './service';
 export class ChallengeController {
   constructor(
     private readonly challengeService: ChallengeService,
+    private readonly authMiddleware: AuthMiddleware,
     private readonly logger: Logger
   ) {}
 
@@ -24,9 +26,9 @@ export class ChallengeController {
     return routes({ middleware: loggerDecorator(this.logger) })
       .use(this.byId)
       .use(this.all)
-      .use(this.create)
-      .use(this.update)
-      .use(this.delete)
+      .use(this.create())
+      .use(this.update())
+      .use(this.delete())
       .use(this.random);
   }
 
@@ -65,63 +67,118 @@ export class ChallengeController {
     })
   );
 
-  create = route<{ logger: Logger }>(
-    validated({
-      method: 'POST',
-      path: '/',
-      schema: {
-        body: CreateChallenge,
-        response: {
-          201: Challenge,
-          409: Type.Undefined(),
+  create(): NodeBuilder<{ logger: Logger }> {
+    return route<{ logger: Logger }>(
+      validated({
+        method: 'POST',
+        path: '/',
+        middleware: this.authMiddleware.requirePermission({
+          resource: 'challenge',
+          name: 'create',
+        }),
+        schema: {
+          body: CreateChallengeBody,
+          response: {
+            201: Challenge,
+            409: Type.Undefined(),
+          },
         },
-      },
-      handler: async ({ body, logger }) => {
-        const challenge = await this.challengeService.create(body, logger);
-        if (!challenge) return { status: 409 };
-        return { status: 201, body: challenge };
-      },
-    })
-  );
+        handler: async ({ body, user, logger }) => {
+          const challenge = await this.challengeService.create(
+            { ...body, ownerId: user.id },
+            logger
+          );
+          if (!challenge) return { status: 409 };
+          return { status: 201, body: challenge };
+        },
+      })
+    );
+  }
 
-  update = route<{ logger: Logger }>(
-    validated({
-      method: 'PUT',
-      path: '/',
-      schema: {
-        body: UpdateChallenge,
-        response: {
-          200: Challenge,
-          404: Type.Undefined(),
+  update(): NodeBuilder<{ logger: Logger }> {
+    return route<{ logger: Logger }>(
+      validated({
+        method: 'PUT',
+        path: '/',
+        middleware: this.authMiddleware.requireAuth(),
+        schema: {
+          body: UpdateChallenge,
+          response: {
+            200: Challenge,
+            403: Type.Undefined(),
+            404: Type.Undefined(),
+          },
         },
-      },
-      handler: async ({ body, logger }) => {
-        const challenge = await this.challengeService.update(body, logger);
-        if (!challenge) return { status: 404 };
-        return { status: 200, body: challenge };
-      },
-    })
-  );
+        handler: async ({ body, user, permissions, logger }) => {
+          const existing = await this.challengeService.byId(body.id, logger);
+          if (!existing) return { status: 404 };
 
-  delete = route<{ logger: Logger }>(
-    validated({
-      method: 'DELETE',
-      path: '/:id',
-      schema: {
-        params: { id: Type.Number() },
-        response: {
-          204: Type.Undefined(),
-          404: Type.Undefined(),
+          const canUpdate =
+            existing.owner.id === user.id
+              ? permissions.hasAny([
+                  { resource: 'challenge', name: 'update:own' },
+                  { resource: 'challenge', name: 'update:any' },
+                ])
+              : permissions.has('update:any', 'challenge');
+
+          if (!canUpdate) {
+            logger.warn('update.forbidden', 'user lacks permission to update challenge', {
+              userId: user.id,
+              challengeId: body.id,
+            });
+            return { status: 403 };
+          }
+
+          const challenge = await this.challengeService.update(body, logger);
+          if (!challenge) return { status: 404 };
+          return { status: 200, body: challenge };
         },
-      },
-      handler: async ({ params, logger }) => {
-        const { id } = params;
-        const deleted = await this.challengeService.delete(id, logger);
-        if (!deleted) return { status: 404 };
-        return { status: 204 };
-      },
-    })
-  );
+      })
+    );
+  }
+
+  delete(): NodeBuilder<{ logger: Logger }> {
+    return route<{ logger: Logger }>(
+      validated({
+        method: 'DELETE',
+        path: '/:id',
+        middleware: this.authMiddleware.requireAuth(),
+        schema: {
+          params: { id: Type.Number() },
+          response: {
+            204: Type.Undefined(),
+            403: Type.Undefined(),
+            404: Type.Undefined(),
+          },
+        },
+        handler: async ({ params, user, permissions, logger }) => {
+          const { id } = params;
+          const existing = await this.challengeService.byId(id, logger);
+          if (!existing) return { status: 404 };
+
+          const canDelete =
+            existing.owner.id === user.id
+              ? permissions.hasAny([
+                  { resource: 'challenge', name: 'delete:own' },
+                  { resource: 'challenge', name: 'delete:any' },
+                ])
+              : permissions.has('delete:any', 'challenge');
+
+          if (!canDelete) {
+            logger.warn('delete.forbidden', 'user lacks permission to delete challenge', {
+              userId: user.id,
+              challengeId: id,
+            });
+            return { status: 403 };
+          }
+
+          const deleted = await this.challengeService.delete(id, logger);
+          if (!deleted) return { status: 404 };
+          return { status: 204 };
+        },
+      })
+    );
+  }
 
   random = route<{ logger: Logger }>(
     validated({

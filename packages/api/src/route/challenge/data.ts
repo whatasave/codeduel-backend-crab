@@ -50,6 +50,9 @@ export const CreateChallenge = Type.Object({
   content: Type.String(),
 });
 
+export type CreateChallengeBody = Static<typeof CreateChallengeBody>;
+export const CreateChallengeBody = Type.Omit(CreateChallenge, ['ownerId']);
+
 export type UpdateChallenge = Static<typeof UpdateChallenge>;
 export const UpdateChallenge = Type.Object({
   id: Type.Integer(),

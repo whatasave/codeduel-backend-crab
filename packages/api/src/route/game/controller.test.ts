@@ -3,6 +3,13 @@ import { describe, test, jest, expect, afterEach, spyOn, beforeAll } from 'bun:t
 import { Logger } from '@codeduel-backend-crab/logger';
 import { Router } from '@glass-cannon/router';
 
+import type { Config as AuthConfig } from '@/route/auth/config';
+import { AuthMiddleware } from '@/route/auth/middleware';
+import type { AuthRepository } from '@/route/auth/repository';
+import { AuthService } from '@/route/auth/service';
+import type { PermissionRepository } from '@/route/permission/repository';
+import { PermissionService } from '@/route/permission/service';
+
 import { GameController } from './controller';
 import type { CreateGame, Game, GameOfUser, GameWithUserData, UpdateGameUser } from './data';
 import type { GameRepository } from './repository';
@@ -10,8 +17,18 @@ import { GameService } from './service';
 
 describe('Route.Game.Controller', () => {
   let service: GameService;
+  let authService: AuthService;
   let controller: GameController;
   let router: Router;
+  const authConfig = {
+    accessToken: { cookie: { name: 'access-token' } },
+    refreshToken: { cookie: { name: 'refresh-token' } },
+    csrfToken: {
+      secret: 'csrf-secret',
+      headerName: 'X-CSRF-Token',
+      cookie: { name: 'csrf-token' },
+    },
+  } as AuthConfig;
 
   const mockGame: Game = {
     id: 1,
@@ -69,9 +86,15 @@ describe('Route.Game.Controller', () => {
   };
 
   beforeAll(async () => {
+    authService = new AuthService(
+      {} as AuthRepository,
+      new PermissionService({} as PermissionRepository),
+      authConfig
+    );
     service = new GameService({} as GameRepository);
     controller = new GameController(
       service,
+      new AuthMiddleware(authService),
       Logger.create({ level: 'silent', serviceName: 'test' })
     );
     router = Router.from(controller.setup());
@@ -174,27 +197,79 @@ describe('Route.Game.Controller', () => {
   });
 
   describe('shareCode', () => {
-    const shareCode = {
+    const shareCodeBody = {
       gameId: 1,
-      userId: 1,
       showCode: true,
     };
 
     test('should return 204 if code shared', async () => {
+      spyOn(authService, 'verifySession').mockResolvedValue({
+        id: 1,
+        username: 'testuser',
+        permissions: [],
+        sessionId: 1,
+      });
       const spyShareCode = spyOn(service, 'shareCode').mockResolvedValue();
+      const csrfToken = authService.csrfToken(1);
+
+      const result = await router.handle(
+        new Request('http://localhost/sharecode', {
+          method: 'POST',
+          headers: new Headers({
+            'Content-Type': 'application/json',
+            cookie: `${authConfig.accessToken.cookie.name}=access-token; ${authConfig.csrfToken.cookie.name}=${csrfToken}`,
+            [authConfig.csrfToken.headerName]: csrfToken,
+          }),
+          body: JSON.stringify(shareCodeBody),
+        })
+      );
+
+      expect(spyShareCode).toHaveBeenCalledTimes(1);
+      expect(spyShareCode).toHaveBeenCalledWith(
+        { ...shareCodeBody, userId: 1 },
+        expect.any(Object)
+      );
+      expect(result.status).toBe(204);
+      expect(result.body).toBeNull();
+    });
+
+    test('should return 401 when unauthenticated', async () => {
+      const spyShareCode = spyOn(service, 'shareCode');
 
       const result = await router.handle(
         new Request('http://localhost/sharecode', {
           method: 'POST',
           headers: new Headers({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(shareCode),
+          body: JSON.stringify(shareCodeBody),
         })
       );
 
-      expect(spyShareCode).toHaveBeenCalledTimes(1);
-      expect(spyShareCode).toHaveBeenCalledWith(shareCode, expect.any(Object));
-      expect(result.status).toBe(204);
-      expect(result.body).toBeNull();
+      expect(result.status).toBe(401);
+      expect(spyShareCode).not.toHaveBeenCalled();
+    });
+
+    test('should return 403 when CSRF token is missing', async () => {
+      spyOn(authService, 'verifySession').mockResolvedValue({
+        id: 1,
+        username: 'testuser',
+        permissions: [],
+        sessionId: 1,
+      });
+      const spyShareCode = spyOn(service, 'shareCode');
+
+      const result = await router.handle(
+        new Request('http://localhost/sharecode', {
+          method: 'POST',
+          headers: new Headers({
+            'Content-Type': 'application/json',
+            cookie: `${authConfig.accessToken.cookie.name}=access-token`,
+          }),
+          body: JSON.stringify(shareCodeBody),
+        })
+      );
+
+      expect(result.status).toBe(403);
+      expect(spyShareCode).not.toHaveBeenCalled();
     });
   });
 

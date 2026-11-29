@@ -96,6 +96,10 @@ export function loadConfig(): Config {
           sameSite: env.CSRF_TOKEN_COOKIE_SAME_SITE,
         },
       },
+      serviceAuth: {
+        headerName: env.SERVICE_HEADER_NAME,
+        token: env.SERVICE_TOKEN,
+      },
       userDefaultRole: env.USER_DEFAULT_ROLE,
       providers: {
         stateCookie: {

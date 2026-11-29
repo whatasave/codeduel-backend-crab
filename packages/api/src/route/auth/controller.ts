@@ -8,14 +8,16 @@ import { randomUUIDv7 } from 'bun';
 
 import { loggerDecorator } from '@/middleware/logger';
 import type { PermissionService } from '@/route/permission/service';
+import { User } from '@/route/user/data';
 import type { UserService } from '@/route/user/service';
 import { createCookie, parseCookies } from '@/utils/cookie';
 import { getIp } from '@/utils/ip';
 
 import type { Config } from './config';
-import type { JwtRefreshToken } from './data';
+import { ValidateTokenRequest, type JwtRefreshToken } from './data';
 import { GithubAuthProvider } from './github/provider';
 import { GitlabAuthProvider } from './gitlab/provider';
+import type { AuthMiddleware } from './middleware';
 import type { AuthProvider } from './provider';
 import type { AuthService } from './service';
 
@@ -27,6 +29,7 @@ export class AuthController {
     private readonly service: AuthService,
     private readonly userService: UserService,
     private readonly permissionService: PermissionService,
+    private readonly authMiddleware: AuthMiddleware,
     private readonly logger: Logger,
     private readonly config: Config,
     private readonly baseUrl: `${string}/`
@@ -47,7 +50,8 @@ export class AuthController {
       .use(this.login())
       .use(this.callback())
       .use(this.refresh)
-      .use(this.logout);
+      .use(this.logout)
+      .use(this.validateToken());
   }
 
   login(): NodeBuilder<{ logger: Logger }> {
@@ -348,6 +352,38 @@ export class AuthController {
       },
     })
   );
+
+  validateToken(): NodeBuilder<{ logger: Logger }> {
+    return route<{ logger: Logger }>(
+      validated({
+        method: 'POST',
+        path: '/validate_token',
+        middleware: this.authMiddleware.requireInternalAuth(),
+        schema: {
+          body: ValidateTokenRequest,
+          response: {
+            200: User,
+            401: Type.Undefined(),
+          },
+        },
+        handler: async ({ body, logger }) => {
+          try {
+            const payload = await this.service.verifyAccessToken(body.token, logger);
+            const user = await this.userService.byId(payload.sub, logger);
+            if (!user) {
+              logger.warn('validateToken.userNotFound', 'user not found for valid token', {
+                userId: payload.sub,
+              });
+              return { status: 401 };
+            }
+            return { status: 200, body: user };
+          } catch {
+            return { status: 401 };
+          }
+        },
+      })
+    );
+  }
 }
 
 const InvalidCsrfResponse = Type.Object({

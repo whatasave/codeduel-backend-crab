@@ -27,6 +27,10 @@ export const Config = Type.Object({
     headerName: Type.String({ minLength: 1, default: 'X-CSRF-Token' }),
     cookie: CookieOptions,
   }),
+  serviceAuth: Type.Object({
+    headerName: Type.String({ minLength: 1, default: 'x-token' }),
+    token: Type.String({ minLength: 1 }),
+  }),
   userDefaultRole: Type.String(),
 
   providers: Type.Object({

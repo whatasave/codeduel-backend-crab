@@ -38,6 +38,10 @@ describe('Route.Auth.Middleware', () => {
       headerName: 'X-CSRF-Token',
       cookie: { name: 'csrf-token' },
     },
+    serviceAuth: {
+      headerName: 'x-token',
+      token: 'service-secret',
+    },
   } as Config;
   const mockDate = new Date('2023-10-01T12:00:00Z').toISOString();
   const writePermission: Permission = {
@@ -82,6 +86,12 @@ describe('Route.Auth.Middleware', () => {
           method: 'POST',
           path: '/both',
           middleware: auth.requireAuth().pipe(auth.requirePermission(requirement)),
+          handler: ok,
+        })
+        .route({
+          method: 'POST',
+          path: '/internal',
+          middleware: auth.requireInternalAuth(),
           handler: ok,
         })
     );
@@ -223,5 +233,41 @@ describe('Route.Auth.Middleware', () => {
 
     expect(response.status).toEqual(403);
     expect(await response.json()).toMatchObject({ code: 'INSUFFICIENT_PERMISSIONS' });
+  });
+
+  describe('requireInternalAuth', () => {
+    test('should return 401 when service token is missing', async () => {
+      const response = await router.handle(
+        new Request('http://localhost/internal', { method: 'POST' })
+      );
+
+      expect(response.status).toEqual(401);
+      expect(await response.json()).toEqual({
+        error: 'Invalid or missing service token',
+        code: 'INVALID_SERVICE_TOKEN',
+      });
+    });
+
+    test('should return 401 when service token is invalid', async () => {
+      const response = await router.handle(
+        new Request('http://localhost/internal', {
+          method: 'POST',
+          headers: { 'x-token': 'wrong-secret' },
+        })
+      );
+
+      expect(response.status).toEqual(401);
+    });
+
+    test('should pass when service token matches', async () => {
+      const response = await router.handle(
+        new Request('http://localhost/internal', {
+          method: 'POST',
+          headers: { 'x-token': 'service-secret' },
+        })
+      );
+
+      expect(response.status).toEqual(200);
+    });
   });
 });

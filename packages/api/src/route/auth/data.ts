@@ -118,3 +118,8 @@ export const CreateContext = Type.Object({
   user: User,
   permissions: Type.Array(Permission),
 });
+
+export type ValidateTokenRequest = Static<typeof ValidateTokenRequest>;
+export const ValidateTokenRequest = Type.Object({
+  token: Type.String({ minLength: 1 }),
+});

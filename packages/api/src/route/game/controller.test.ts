@@ -3,8 +3,17 @@ import { describe, test, jest, expect, afterEach, spyOn, beforeAll } from 'bun:t
 import { Logger } from '@codeduel-backend-crab/logger';
 import { Router } from '@glass-cannon/router';
 
+import type { User } from '@/route/user/data';
+
 import { GameController } from './controller';
-import type { CreateGame, Game, GameOfUser, GameWithUserData, UpdateGameUser } from './data';
+import type {
+  CreateGame,
+  Game,
+  GameMode,
+  GameOfUser,
+  GameWithUserData,
+  UpdateGameUser,
+} from './data';
 import type { GameRepository } from './repository';
 import { GameService } from './service';
 
@@ -13,14 +22,23 @@ describe('Route.Game.Controller', () => {
   let controller: GameController;
   let router: Router;
 
+  const mockUser: User = {
+    id: 1,
+    username: 'testuser',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const mockMode: GameMode = {
+    id: 1,
+    name: 'speed',
+    description: 'The shortest time wins.',
+  };
+
   const mockGame: Game = {
     id: 1,
-    host: {
-      id: 1,
-      username: 'testuser',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
+    host: mockUser,
+    mode: mockMode,
     challenge: {
       id: 1,
       title: 'Test Challenge',
@@ -28,12 +46,7 @@ describe('Route.Game.Controller', () => {
       content: 'print("Hello, World!")',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      owner: {
-        id: 1,
-        username: 'testuser',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      },
+      owner: mockUser,
       testCases: [
         {
           input: 'input',
@@ -50,7 +63,7 @@ describe('Route.Game.Controller', () => {
     game: mockGame,
     users: [
       {
-        userId: 1,
+        user: mockUser,
         showCode: false,
         testsPassed: 0,
         code: 'print("Hello, World!")',
@@ -61,7 +74,7 @@ describe('Route.Game.Controller', () => {
   const mockGamesOfUser: GameOfUser = {
     game: mockGame,
     user: {
-      userId: 1,
+      user: mockUser,
       showCode: false,
       testsPassed: 0,
       code: 'print("Hello, World!")',
@@ -79,6 +92,30 @@ describe('Route.Game.Controller', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  describe('all', () => {
+    test('should return 200 with all games', async () => {
+      const spyAll = spyOn(service, 'all').mockResolvedValue([mockGameWithUsers]);
+
+      const result = await router.handle(new Request('http://localhost/', { method: 'GET' }));
+
+      expect(spyAll).toHaveBeenCalledTimes(1);
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual([mockGameWithUsers]);
+    });
+  });
+
+  describe('modes', () => {
+    test('should return 200 with all game modes', async () => {
+      const spyModes = spyOn(service, 'modes').mockResolvedValue([mockMode]);
+
+      const result = await router.handle(new Request('http://localhost/modes', { method: 'GET' }));
+
+      expect(spyModes).toHaveBeenCalledTimes(1);
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual([mockMode]);
+    });
   });
 
   describe('byId', () => {
@@ -109,6 +146,7 @@ describe('Route.Game.Controller', () => {
     const createGame: CreateGame = {
       challengeId: 1,
       hostId: 1,
+      modeId: 1,
       duration: 60,
       maxPlayers: 2,
       allowedLanguages: ['python', 'javascript'],
@@ -140,10 +178,11 @@ describe('Route.Game.Controller', () => {
       code: 'print("Hello, World!")',
       language: 'python',
       testsPassed: 1,
+      matchRank: 1,
     };
 
     test('should return 204 if submission updated', async () => {
-      const spyUpdateSubmission = spyOn(service, 'updateSubmission').mockResolvedValue();
+      const spyUpdateSubmission = spyOn(service, 'updateSubmission').mockResolvedValue(true);
 
       const result = await router.handle(
         new Request('http://localhost/submit', {
@@ -158,11 +197,25 @@ describe('Route.Game.Controller', () => {
       expect(result.status).toBe(204);
       expect(result.body).toBeNull();
     });
+
+    test('should return 404 if game user not found', async () => {
+      spyOn(service, 'updateSubmission').mockResolvedValue(false);
+
+      const result = await router.handle(
+        new Request('http://localhost/submit', {
+          method: 'POST',
+          headers: new Headers({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(updateGameUser),
+        })
+      );
+
+      expect(result.status).toBe(404);
+    });
   });
 
   describe('endGame', () => {
     test('should return 204 if game ended', async () => {
-      const spyEndGame = spyOn(service, 'endGame').mockResolvedValue();
+      const spyEndGame = spyOn(service, 'endGame').mockResolvedValue('ended');
 
       const result = await router.handle(new Request('http://localhost/1/end', { method: 'POST' }));
 
@@ -170,6 +223,24 @@ describe('Route.Game.Controller', () => {
       expect(spyEndGame).toHaveBeenCalledWith(1, expect.any(Object));
       expect(result.status).toBe(204);
       expect(result.body).toBeNull();
+    });
+
+    test('should return 404 if game not found', async () => {
+      spyOn(service, 'endGame').mockResolvedValue('not_found');
+
+      const result = await router.handle(
+        new Request('http://localhost/999/end', { method: 'POST' })
+      );
+
+      expect(result.status).toBe(404);
+    });
+
+    test('should return 409 if game already ended', async () => {
+      spyOn(service, 'endGame').mockResolvedValue('already_ended');
+
+      const result = await router.handle(new Request('http://localhost/1/end', { method: 'POST' }));
+
+      expect(result.status).toBe(409);
     });
   });
 
@@ -181,7 +252,7 @@ describe('Route.Game.Controller', () => {
     };
 
     test('should return 204 if code shared', async () => {
-      const spyShareCode = spyOn(service, 'shareCode').mockResolvedValue();
+      const spyShareCode = spyOn(service, 'shareCode').mockResolvedValue(true);
 
       const result = await router.handle(
         new Request('http://localhost/sharecode', {
@@ -195,6 +266,20 @@ describe('Route.Game.Controller', () => {
       expect(spyShareCode).toHaveBeenCalledWith(shareCode, expect.any(Object));
       expect(result.status).toBe(204);
       expect(result.body).toBeNull();
+    });
+
+    test('should return 404 if game user not found', async () => {
+      spyOn(service, 'shareCode').mockResolvedValue(false);
+
+      const result = await router.handle(
+        new Request('http://localhost/sharecode', {
+          method: 'POST',
+          headers: new Headers({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(shareCode),
+        })
+      );
+
+      expect(result.status).toBe(404);
     });
   });
 

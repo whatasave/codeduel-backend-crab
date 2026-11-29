@@ -51,6 +51,30 @@ export class UserRepository {
     return UserRepository.selectToUser(newUser);
   }
 
+  async softDeleteById(id: User['id']): Promise<boolean> {
+    return await this.database.transaction().execute(async (tx) => {
+      const updated = await tx
+        .updateTable('user')
+        .where('id', '=', id)
+        .set({
+          username: `deleted-${id}`,
+          name: `deleted-${id}`,
+          avatar: null,
+          background_image: null,
+          biography: null,
+        })
+        .returning('id')
+        .executeTakeFirst();
+
+      if (!updated) return false;
+
+      await tx.deleteFrom('auth_session').where('user_id', '=', id).execute();
+      await tx.deleteFrom('auth').where('user_id', '=', id).execute();
+
+      return true;
+    });
+  }
+
   static selectToUser(user: Select<'user'>): User {
     return {
       id: user.id,

@@ -143,6 +143,20 @@ describe('Route.Auth.Repository', () => {
         username: exUser.username,
       });
     });
+
+    test('should reject duplicate provider and provider_id', async () => {
+      const error = await db
+        .insertInto('auth')
+        .values({
+          user_id: mockUsers[1]?.id ?? 2,
+          provider: mockAuths[0]?.provider ?? 'px',
+          provider_id: mockAuths[0]?.providerId ?? 11,
+        })
+        .execute()
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(Error);
+    });
   });
 
   describe('auth session', () => {

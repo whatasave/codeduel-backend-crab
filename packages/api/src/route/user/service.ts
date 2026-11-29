@@ -32,4 +32,11 @@ export class UserService {
     });
     return created;
   }
+
+  async deleteById(id: User['id'], logger?: Logger): Promise<boolean> {
+    const deleted = await this.userRepository.softDeleteById(id);
+    if (deleted) logger?.info('deleteById.success', 'user soft-deleted', { userId: id });
+    else logger?.debug('deleteById.notFound', 'user to delete not found', { userId: id });
+    return deleted;
+  }
 }

@@ -84,6 +84,18 @@ describe('Route.Auth.Middleware', () => {
           middleware: auth.requireAuth().pipe(auth.requirePermission(requirement)),
           handler: ok,
         })
+        .route({
+          method: 'GET',
+          path: '/optional',
+          middleware: auth.optionalAuth(),
+          handler: ({ user }) => json({ status: 200, body: { userId: user?.id ?? null } }),
+        })
+        .route({
+          method: 'POST',
+          path: '/optional',
+          middleware: auth.optionalAuth(),
+          handler: ({ user }) => json({ status: 200, body: { userId: user?.id ?? null } }),
+        })
     );
   });
 
@@ -223,5 +235,42 @@ describe('Route.Auth.Middleware', () => {
 
     expect(response.status).toEqual(403);
     expect(await response.json()).toMatchObject({ code: 'INSUFFICIENT_PERMISSIONS' });
+  });
+
+  describe('optionalAuth', () => {
+    test('should pass with null user when unauthenticated', async () => {
+      const response = await router.handle(request('GET', '/optional'));
+
+      expect(response.status).toEqual(200);
+      expect(await response.json()).toEqual({ userId: null });
+      expect(spyVerifySession).not.toHaveBeenCalled();
+    });
+
+    test('should pass with null user when token is invalid', async () => {
+      spyVerifySession.mockRejectedValue(new Error('invalid'));
+
+      const response = await router.handle(request('GET', '/optional', { accessToken: 'bad' }));
+
+      expect(response.status).toEqual(200);
+      expect(await response.json()).toEqual({ userId: null });
+    });
+
+    test('should populate user on authenticated GET', async () => {
+      const response = await router.handle(request('GET', '/optional', { accessToken: 'token' }));
+
+      expect(response.status).toEqual(200);
+      expect(await response.json()).toEqual({ userId: mockSessionUser.id });
+    });
+
+    test('should require CSRF on authenticated POST', async () => {
+      const missingCsrf = await router.handle(
+        request('POST', '/optional', { accessToken: 'token' })
+      );
+      const validCsrf = await router.handle(withCsrf('POST', '/optional'));
+
+      expect(missingCsrf.status).toEqual(403);
+      expect(validCsrf.status).toEqual(200);
+      expect(await validCsrf.json()).toEqual({ userId: mockSessionUser.id });
+    });
   });
 });

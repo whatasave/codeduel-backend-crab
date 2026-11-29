@@ -104,4 +104,24 @@ describe('Route.User.Service', () => {
       expect(savedUser).toEqual(mockUser);
     });
   });
+
+  describe('deleteById', () => {
+    test('should return true when user is soft-deleted', async () => {
+      const spySoftDelete = spyOn(repository, 'softDeleteById').mockResolvedValue(true);
+
+      const deleted = await service.deleteById(mockUser.id);
+
+      expect(spySoftDelete).toHaveBeenCalledWith(mockUser.id);
+      expect(deleted).toBeTrue();
+    });
+
+    test('should return false when user does not exist', async () => {
+      const spySoftDelete = spyOn(repository, 'softDeleteById').mockResolvedValue(false);
+
+      const deleted = await service.deleteById(999);
+
+      expect(spySoftDelete).toHaveBeenCalledWith(999);
+      expect(deleted).toBeFalse();
+    });
+  });
 });

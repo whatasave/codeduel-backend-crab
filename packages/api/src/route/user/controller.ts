@@ -20,7 +20,8 @@ export class UserController {
     return routes({ middleware: loggerDecorator(this.logger) })
       .use(this.users)
       .use(this.byId)
-      .use(this.profile());
+      .use(this.profile())
+      .use(this.deleteProfile());
   }
 
   users = route<{ logger: Logger }>(
@@ -83,6 +84,33 @@ export class UserController {
           if (!user) return { status: 404 };
 
           return { status: 200, body: user };
+        },
+      })
+    );
+  }
+
+  deleteProfile(): NodeBuilder<{ logger: Logger }> {
+    return route<{ logger: Logger }>(
+      validated({
+        method: 'DELETE',
+        path: '/profile',
+        middleware: this.authMiddleware.requireAuth(),
+        schema: {
+          response: {
+            204: Type.Undefined(),
+            404: Type.Undefined(),
+          },
+        },
+        handler: async ({ user: sessionUser, logger }) => {
+          const deleted = await this.userService.deleteById(sessionUser.id, logger);
+          if (!deleted) return { status: 404 };
+
+          const headers = new Headers();
+          for (const cookie of this.authMiddleware.clearSessionCookies()) {
+            headers.append('Set-Cookie', cookie);
+          }
+
+          return { status: 204, headers };
         },
       })
     );

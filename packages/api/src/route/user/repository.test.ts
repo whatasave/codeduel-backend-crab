@@ -165,4 +165,56 @@ describe('Route.User.Repository', () => {
       });
     });
   });
+
+  describe('softDeleteById', () => {
+    test('should anonymize user and delete auth records and sessions', async () => {
+      const created = await repository.create({
+        username: 'to-delete',
+        name: 'To Delete',
+        avatar: 'avatar.png',
+        backgroundImage: 'bg.png',
+        biography: 'bio',
+      });
+
+      await db
+        .insertInto('auth')
+        .values({ user_id: created.id, provider: 'github', provider_id: 9999 })
+        .execute();
+      await db
+        .insertInto('auth_session')
+        .values({ user_id: created.id, token_id: 'del-jti', provider: 'github' })
+        .execute();
+
+      const deleted = await repository.softDeleteById(created.id);
+      expect(deleted).toBeTrue();
+
+      const anonymized = await repository.byId(created.id);
+      expect(anonymized).toMatchObject({
+        id: created.id,
+        username: `deleted-${created.id}`,
+        name: `deleted-${created.id}`,
+        avatar: undefined,
+        backgroundImage: undefined,
+        biography: undefined,
+      });
+
+      const authRows = await db
+        .selectFrom('auth')
+        .where('user_id', '=', created.id)
+        .selectAll()
+        .execute();
+      const sessionRows = await db
+        .selectFrom('auth_session')
+        .where('user_id', '=', created.id)
+        .selectAll()
+        .execute();
+      expect(authRows).toEqual([]);
+      expect(sessionRows).toEqual([]);
+    });
+
+    test('should return false when user does not exist', async () => {
+      const deleted = await repository.softDeleteById(999_999);
+      expect(deleted).toBeFalse();
+    });
+  });
 });

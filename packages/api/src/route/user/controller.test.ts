@@ -54,6 +54,11 @@ describe('Route.User.Controller', () => {
     refreshToken: {
       cookie: { name: 'refresh-token' },
     },
+    csrfToken: {
+      secret: 'csrf-secret',
+      headerName: 'X-CSRF-Token',
+      cookie: { name: 'csrf-token' },
+    },
   } as AuthConfig;
 
   beforeAll(() => {
@@ -141,5 +146,88 @@ describe('Route.User.Controller', () => {
 
     expect(response.status).toEqual(200);
     expect(await response.json()).toEqual(mockUser);
+  });
+
+  describe('DELETE /profile', () => {
+    test('should return 401 when unauthenticated', async () => {
+      const deleteSpy = spyOn(service, 'deleteById');
+
+      const response = await router.handle(
+        new Request('http://localhost/profile', { method: 'DELETE' })
+      );
+
+      expect(response.status).toEqual(401);
+      expect(deleteSpy).not.toHaveBeenCalled();
+    });
+
+    test('should return 403 when CSRF token is missing', async () => {
+      spyOn(authService, 'verifySession').mockResolvedValue({
+        id: mockUser.id,
+        username: mockUser.username,
+        permissions: [],
+        sessionId: 1,
+      });
+      const deleteSpy = spyOn(service, 'deleteById');
+
+      const response = await router.handle(
+        new Request('http://localhost/profile', {
+          method: 'DELETE',
+          headers: new Headers({ cookie: 'access-token=token_value' }),
+        })
+      );
+
+      expect(response.status).toEqual(403);
+      expect(deleteSpy).not.toHaveBeenCalled();
+    });
+
+    test('should return 404 when user does not exist', async () => {
+      spyOn(authService, 'verifySession').mockResolvedValue({
+        id: mockUser.id,
+        username: mockUser.username,
+        permissions: [],
+        sessionId: 1,
+      });
+      spyOn(service, 'deleteById').mockResolvedValue(false);
+      const csrfToken = authService.csrfToken(1);
+
+      const response = await router.handle(
+        new Request('http://localhost/profile', {
+          method: 'DELETE',
+          headers: new Headers({
+            cookie: `access-token=token_value; csrf-token=${csrfToken}`,
+            'X-CSRF-Token': csrfToken,
+          }),
+        })
+      );
+
+      expect(response.status).toEqual(404);
+    });
+
+    test('should soft-delete the authenticated user and clear session cookies', async () => {
+      spyOn(authService, 'verifySession').mockResolvedValue({
+        id: mockUser.id,
+        username: mockUser.username,
+        permissions: [],
+        sessionId: 1,
+      });
+      const deleteSpy = spyOn(service, 'deleteById').mockResolvedValue(true);
+      const csrfToken = authService.csrfToken(1);
+
+      const response = await router.handle(
+        new Request('http://localhost/profile', {
+          method: 'DELETE',
+          headers: new Headers({
+            cookie: `access-token=token_value; csrf-token=${csrfToken}`,
+            'X-CSRF-Token': csrfToken,
+          }),
+        })
+      );
+
+      expect(deleteSpy).toHaveBeenCalledWith(mockUser.id, expect.any(Object));
+      expect(response.status).toEqual(204);
+      expect(response.headers.get('set-cookie')).toEqual(
+        'access-token=; Max-Age=-1, refresh-token=; Max-Age=-1, csrf-token=; Max-Age=-1'
+      );
+    });
   });
 });

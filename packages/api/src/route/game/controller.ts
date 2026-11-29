@@ -4,14 +4,23 @@ import { validated } from '@glass-cannon/typebox';
 import { Type } from '@sinclair/typebox';
 
 import { loggerDecorator } from '@/middleware/logger';
+import type { AuthMiddleware } from '@/route/auth/middleware';
 import { User } from '@/route/user/data';
 
-import { CreateGame, Game, GameOfUser, GameWithUserData, ShareCode, UpdateGameUser } from './data';
+import {
+  CreateGame,
+  Game,
+  GameOfUser,
+  GameWithUserData,
+  ShareCodeBody,
+  UpdateGameUser,
+} from './data';
 import type { GameService } from './service';
 
 export class GameController {
   constructor(
     private readonly gameService: GameService,
+    private readonly authMiddleware: AuthMiddleware,
     private readonly logger: Logger
   ) {}
 
@@ -21,7 +30,7 @@ export class GameController {
       .use(this.create)
       .use(this.submit)
       .use(this.endGame)
-      .use(this.shareCode)
+      .use(this.shareCode())
       .use(this.byUserId);
   }
 
@@ -103,23 +112,26 @@ export class GameController {
     })
   );
 
-  shareCode = route<{ logger: Logger }>(
-    validated({
-      method: 'POST',
-      path: '/sharecode',
-      schema: {
-        body: ShareCode,
-        response: {
-          204: Type.Undefined(),
+  shareCode(): NodeBuilder<{ logger: Logger }> {
+    return route<{ logger: Logger }>(
+      validated({
+        method: 'POST',
+        path: '/sharecode',
+        middleware: this.authMiddleware.requireAuth(),
+        schema: {
+          body: ShareCodeBody,
+          response: {
+            204: Type.Undefined(),
+          },
         },
-      },
-      handler: async ({ body, logger }) => {
-        await this.gameService.shareCode(body, logger);
+        handler: async ({ body, user, logger }) => {
+          await this.gameService.shareCode({ ...body, userId: user.id }, logger);
 
-        return { status: 204 };
-      },
-    })
-  );
+          return { status: 204 };
+        },
+      })
+    );
+  }
 
   byUserId = route<{ logger: Logger }>(
     validated({

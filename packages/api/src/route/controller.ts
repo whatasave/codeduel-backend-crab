@@ -82,6 +82,7 @@ export class RootController {
     );
     this.challengeController = new ChallengeController(
       this.challengeService,
+      this.authMiddleware,
       logger.group({ type: 'challenge' })
     );
     this.authController = new AuthController(
@@ -92,7 +93,11 @@ export class RootController {
       config.auth,
       `${config.baseUrl}v1/auth/`
     );
-    this.gameController = new GameController(this.gameService, logger.group({ type: 'game' }));
+    this.gameController = new GameController(
+      this.gameService,
+      this.authMiddleware,
+      logger.group({ type: 'game' })
+    );
   }
 
   startTokenCleanup(): () => void {

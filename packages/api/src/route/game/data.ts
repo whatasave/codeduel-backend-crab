@@ -40,6 +40,9 @@ export const ShareCode = Type.Object({
   showCode: Type.Boolean(),
 });
 
+export type ShareCodeBody = Static<typeof ShareCodeBody>;
+export const ShareCodeBody = Type.Omit(ShareCode, ['userId']);
+
 export type GameUser = Static<typeof GameUser>;
 export const GameUser = Type.Object({
   userId: User.properties.id,

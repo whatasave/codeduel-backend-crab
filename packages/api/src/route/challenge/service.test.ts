@@ -3,6 +3,7 @@ import { describe, test, jest, expect, afterEach, spyOn, beforeAll } from 'bun:t
 import type { Database } from '@codeduel-backend-crab/database';
 
 import type {
+  ChallengeWithAllTestCases,
   ChallengeWithUser,
   ChallengeWithUserAndTestCases,
   CreateChallenge,
@@ -41,13 +42,25 @@ describe('Route.Challenge.Service', () => {
     title: 'Test Challenge',
     description: 'This is a test challenge',
     content: 'print("Hello, World!")',
+    testCaseCount: 2,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
 
   const mockChallengeWithUserAndTestCases: ChallengeWithUserAndTestCases = {
-    ...mockChallengeWithUser,
+    id: mockChallengeWithUser.id,
+    owner: mockChallengeWithUser.owner,
+    title: mockChallengeWithUser.title,
+    description: mockChallengeWithUser.description,
+    content: mockChallengeWithUser.content,
+    createdAt: mockChallengeWithUser.createdAt,
+    updatedAt: mockChallengeWithUser.updatedAt,
     testCases: [{ input: 'input', output: 'output' }],
+  };
+
+  const mockChallengeWithAllTestCases: ChallengeWithAllTestCases = {
+    ...mockChallengeWithUserAndTestCases,
+    hiddenTestCases: [{ input: 'hidden-input', output: 'hidden-output' }],
   };
 
   beforeAll(async () => {
@@ -157,13 +170,13 @@ describe('Route.Challenge.Service', () => {
   describe('random', () => {
     test('should get a random challenge', async () => {
       const spyRandom = spyOn(repository, 'random').mockResolvedValue(
-        mockChallengeWithUserAndTestCases
+        mockChallengeWithAllTestCases
       );
 
       const randomChallenge = await service.random();
 
       expect(spyRandom).toHaveBeenCalledTimes(1);
-      expect(randomChallenge).toEqual(mockChallengeWithUserAndTestCases);
+      expect(randomChallenge).toEqual(mockChallengeWithAllTestCases);
     });
 
     test('should return undefined if no challenges exist', async () => {

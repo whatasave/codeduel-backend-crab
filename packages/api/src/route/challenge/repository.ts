@@ -9,6 +9,7 @@ import { sql } from 'kysely';
 import { UserRepository } from '@/route/user/repository';
 
 import type {
+  ChallengeWithAllTestCases,
   ChallengeWithUser,
   ChallengeWithUserAndTestCases,
   CreateChallenge,
@@ -32,7 +33,11 @@ export class ChallengeRepository {
       )
       .select((eb) =>
         jsonArrayFrom(
-          eb.selectFrom('test_case').whereRef('challenge_id', '=', 'id').selectAll()
+          eb
+            .selectFrom('test_case')
+            .whereRef('challenge_id', '=', 'challenge.id')
+            .where('hidden', '=', false)
+            .select(['input', 'output'])
         ).as('test_cases')
       )
       .executeTakeFirst();
@@ -49,9 +54,11 @@ export class ChallengeRepository {
           .as('owner')
       )
       .select((eb) =>
-        jsonArrayFrom(
-          eb.selectFrom('test_case').whereRef('challenge_id', '=', 'id').selectAll()
-        ).as('test_cases')
+        eb
+          .selectFrom('test_case')
+          .whereRef('challenge_id', '=', 'challenge.id')
+          .select((eb) => eb.fn.countAll<string>().as('count'))
+          .as('test_case_count')
       )
       .execute();
     return challenges.map((challenge) => ChallengeRepository.selectToChallengeDetailed(challenge));
@@ -93,7 +100,7 @@ export class ChallengeRepository {
     return result.numDeletedRows > 0;
   }
 
-  async random(): Promise<ChallengeWithUserAndTestCases | undefined> {
+  async random(): Promise<ChallengeWithAllTestCases | undefined> {
     const challenge = await this.database
       .selectFrom('challenge')
       .orderBy(sql`RANDOM()`)
@@ -106,11 +113,40 @@ export class ChallengeRepository {
       )
       .select((eb) =>
         jsonArrayFrom(
-          eb.selectFrom('test_case').whereRef('challenge_id', '=', 'id').selectAll()
+          eb
+            .selectFrom('test_case')
+            .whereRef('challenge_id', '=', 'challenge.id')
+            .select(['input', 'output', 'hidden'])
         ).as('test_cases')
       )
       .executeTakeFirst();
-    return challenge && ChallengeRepository.selectToGameChallenge(challenge);
+    return challenge && ChallengeRepository.selectToChallengeWithAllTestCases(challenge);
+  }
+
+  static selectToChallengeWithAllTestCases(
+    challenge: Select<'challenge'> & { owner: Select<'user'> } & {
+      test_cases: { input: string; output: string; hidden: boolean }[];
+    }
+  ): ChallengeWithAllTestCases {
+    const testCases: TestCase[] = [];
+    const hiddenTestCases: TestCase[] = [];
+    for (const tc of challenge.test_cases) {
+      const item = { input: tc.input, output: tc.output };
+      if (tc.hidden) hiddenTestCases.push(item);
+      else testCases.push(item);
+    }
+
+    return {
+      id: challenge.id,
+      owner: UserRepository.selectToUser(challenge.owner),
+      title: challenge.title,
+      description: challenge.description,
+      content: challenge.content,
+      createdAt: challenge.created_at,
+      updatedAt: challenge.updated_at,
+      testCases,
+      hiddenTestCases,
+    };
   }
 
   static selectToGameChallenge(
@@ -124,12 +160,14 @@ export class ChallengeRepository {
       content: challenge.content,
       createdAt: challenge.created_at,
       updatedAt: challenge.updated_at,
-      testCases: challenge.test_cases,
+      testCases: challenge.test_cases.map((tc) => ({ input: tc.input, output: tc.output })),
     };
   }
 
   static selectToChallengeDetailed(
-    challenge: Select<'challenge'> & { owner: Select<'user'> }
+    challenge: Select<'challenge'> & { owner: Select<'user'> } & {
+      test_case_count: string | null;
+    }
   ): ChallengeWithUser {
     return {
       id: challenge.id,
@@ -137,6 +175,7 @@ export class ChallengeRepository {
       title: challenge.title,
       description: challenge.description,
       content: challenge.content,
+      testCaseCount: Number(challenge.test_case_count ?? 0),
       createdAt: challenge.created_at,
       updatedAt: challenge.updated_at,
     };

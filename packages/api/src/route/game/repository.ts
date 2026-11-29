@@ -6,6 +6,7 @@ import {
   type Select,
 } from '@codeduel-backend-crab/database';
 
+import type { TestCase } from '@/route/challenge/data';
 import { ChallengeRepository } from '@/route/challenge/repository';
 import type { User } from '@/route/user/data';
 import { UserRepository } from '@/route/user/repository';
@@ -45,7 +46,11 @@ export class GameRepository {
             .selectAll()
             .select((eb) =>
               jsonArrayFrom(
-                eb.selectFrom('test_case').whereRef('challenge_id', '=', 'id').selectAll()
+                eb
+                  .selectFrom('test_case')
+                  .whereRef('challenge_id', '=', 'challenge.id')
+                  .where('hidden', '=', false)
+                  .select(['input', 'output'])
               ).as('test_cases')
             )
             .select((eb) =>
@@ -164,7 +169,11 @@ export class GameRepository {
                   .selectAll()
                   .select((eb) =>
                     jsonArrayFrom(
-                      eb.selectFrom('test_case').whereRef('challenge_id', '=', 'id').selectAll()
+                      eb
+                        .selectFrom('test_case')
+                        .whereRef('challenge_id', '=', 'challenge.id')
+                        .where('hidden', '=', false)
+                        .select(['input', 'output'])
                     ).as('test_cases')
                   )
                   .select((eb) =>
@@ -188,7 +197,7 @@ export class GameRepository {
 
   static selectToGame(
     game: Select<'game'> & { host: Select<'user'> } & {
-      challenge: Select<'challenge'> & { owner: Select<'user'>; test_cases: Select<'test_case'>[] };
+      challenge: Select<'challenge'> & { owner: Select<'user'>; test_cases: TestCase[] };
     }
   ): Game {
     return {
@@ -207,7 +216,7 @@ export class GameRepository {
       game: Select<'game'> & { host: Select<'user'> } & {
         challenge: Select<'challenge'> & {
           owner: Select<'user'>;
-          test_cases: Select<'test_case'>[];
+          test_cases: TestCase[];
         };
       };
     }
@@ -220,7 +229,7 @@ export class GameRepository {
 
   static selectToGameWithUserData(
     game: Select<'game'> & { host: Select<'user'> } & {
-      challenge: Select<'challenge'> & { owner: Select<'user'>; test_cases: Select<'test_case'>[] };
+      challenge: Select<'challenge'> & { owner: Select<'user'>; test_cases: TestCase[] };
     } & { users: Select<'game_user'>[] }
   ): GameWithUserData {
     return {

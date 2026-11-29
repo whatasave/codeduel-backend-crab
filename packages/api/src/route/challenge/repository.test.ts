@@ -61,9 +61,20 @@ describe('Route.Challenge.Repository', () => {
 
       const challenge = await repository.create({ ...createChallenge, ownerId: user.id });
 
+      await db
+        .insertInto('test_case')
+        .values([
+          { challenge_id: challenge.id, input: '1 2', output: '3', hidden: false },
+          { challenge_id: challenge.id, input: '4 5', output: '9', hidden: true },
+        ])
+        .execute();
+
       const foundChallenge = await repository.byId(challenge.id);
 
-      expect(foundChallenge).toMatchObject(createChallenge);
+      expect(foundChallenge).toMatchObject({
+        ...createChallenge,
+        testCases: [{ input: '1 2', output: '3' }],
+      });
     });
 
     test('should return undefined if challenge not found', async () => {
@@ -105,12 +116,20 @@ describe('Route.Challenge.Repository', () => {
         }),
       ]);
 
+      await db
+        .insertInto('test_case')
+        .values([
+          { challenge_id: created[0].id, input: 'in-1', output: 'out-1', hidden: false },
+          { challenge_id: created[0].id, input: 'in-2', output: 'out-2', hidden: true },
+        ])
+        .execute();
+
       const all = await repository.all();
 
       expect(all).toEqual(
-        created.map((c) => {
-          const { ownerId: _, ...created } = c;
-          return { ...created, owner: user };
+        created.map((c, index) => {
+          const { ownerId: _, ...rest } = c;
+          return { ...rest, owner: user, testCaseCount: index === 0 ? 2 : 0 };
         })
       );
     });
@@ -212,11 +231,26 @@ describe('Route.Challenge.Repository', () => {
           content: 'print("Hello, World!")',
         }),
       ]);
-      const all = await Promise.all(created.map((c) => repository.byId(c.id)));
+      await db
+        .insertInto('test_case')
+        .values([
+          { challenge_id: created[0].id, input: 'vis-1', output: 'out-1', hidden: false },
+          { challenge_id: created[0].id, input: 'hid-1', output: 'out-h1', hidden: true },
+          { challenge_id: created[1].id, input: 'vis-2', output: 'out-2', hidden: false },
+        ])
+        .execute();
 
       const randomChallenge = await repository.random();
       expect(randomChallenge).toBeDefined();
-      expect(all).toContainEqual(randomChallenge);
+      if (!randomChallenge) throw new Error('Expected random challenge');
+      expect(created.map((c) => c.id)).toContain(randomChallenge.id);
+      if (randomChallenge.id === created[0].id) {
+        expect(randomChallenge.testCases).toEqual([{ input: 'vis-1', output: 'out-1' }]);
+        expect(randomChallenge.hiddenTestCases).toEqual([{ input: 'hid-1', output: 'out-h1' }]);
+      } else {
+        expect(randomChallenge.testCases).toEqual([{ input: 'vis-2', output: 'out-2' }]);
+        expect(randomChallenge.hiddenTestCases).toEqual([]);
+      }
     });
 
     test('should return undefined if no challenges exist', async () => {

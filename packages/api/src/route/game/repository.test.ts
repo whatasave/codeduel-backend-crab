@@ -16,6 +16,8 @@ describe('Route.Game.Repository', () => {
   let challenges: ChallengeRepository;
 
   let createGame: CreateGame;
+  let hostId: number;
+  let modeId: number;
 
   beforeEach(async () => {
     db = await setupTestDatabase();
@@ -26,6 +28,7 @@ describe('Route.Game.Repository', () => {
     const host = await users.create({
       username: 'host',
     });
+    hostId = host.id;
 
     const challenge = await challenges.create({
       ownerId: host.id,
@@ -34,9 +37,17 @@ describe('Route.Game.Repository', () => {
       content: 'print("Hello, World!")',
     });
 
+    const mode = await db
+      .insertInto('game_mode')
+      .values({ name: 'speed', description: 'The shortest time wins.' })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    modeId = mode.id;
+
     createGame = {
       challengeId: challenge.id,
       hostId: host.id,
+      modeId: mode.id,
       duration: 60,
       maxPlayers: 2,
       allowedLanguages: ['python', 'javascript'],
@@ -44,29 +55,53 @@ describe('Route.Game.Repository', () => {
     };
   });
 
+  describe('modes', () => {
+    test('should list all game modes', async () => {
+      const modes = await repository.modes();
+
+      expect(modes).toEqual([
+        { id: modeId, name: 'speed', description: 'The shortest time wins.' },
+      ]);
+    });
+  });
+
+  describe('all', () => {
+    test('should return all games', async () => {
+      const created = await repository.create(createGame);
+      const all = await repository.all();
+
+      expect(all).toEqual([created]);
+    });
+  });
+
   describe('create', () => {
     test('should create a game', async () => {
-      const { game, users } = await repository.create(createGame);
+      const { game, users: gameUsersList } = await repository.create(createGame);
 
-      const { challengeId: _, hostId: __, userIds: ___, ...requiremets } = createGame;
+      const {
+        challengeId: _,
+        hostId: __,
+        modeId: ___,
+        userIds: ____,
+        ...requirements
+      } = createGame;
 
-      expect(game).toMatchObject(requiremets);
+      expect(game).toMatchObject(requirements);
       expect(game.challenge.id).toBe(createGame.challengeId ?? -1);
       expect(game.host.id).toBe(createGame.hostId);
+      expect(game.mode).toEqual({
+        id: modeId,
+        name: 'speed',
+        description: 'The shortest time wins.',
+      });
       if (createGame.userIds[0] === undefined) throw new Error('Should never happen');
-      expect(users).toEqual([
+      expect(gameUsersList).toMatchObject([
         {
-          userId: createGame.userIds[0],
+          user: { id: createGame.userIds[0], username: 'host' },
           showCode: false,
           testsPassed: 0,
         },
       ]);
-
-      await db
-        .selectFrom('challenge')
-        .where('id', '=', game.id)
-        .selectAll()
-        .executeTakeFirstOrThrow();
 
       const gameUsers = await db
         .selectFrom('game_user')
@@ -78,38 +113,32 @@ describe('Route.Game.Repository', () => {
     });
 
     test('should create a game with random challenge', async () => {
-      const { game, users } = await repository.create({ ...createGame, challengeId: undefined });
+      const { game, users: gameUsersList } = await repository.create({
+        ...createGame,
+        challengeId: undefined,
+      });
 
-      const { challengeId: _, hostId: __, userIds: ___, ...requiremets } = createGame;
-      expect(game).toMatchObject(requiremets);
+      const {
+        challengeId: _,
+        hostId: __,
+        modeId: ___,
+        userIds: ____,
+        ...requirements
+      } = createGame;
+      expect(game).toMatchObject(requirements);
       expect(game.host.id).toBe(createGame.hostId);
-      if (createGame.userIds[0] === undefined) throw new Error('Should never happen');
-      expect(users).toEqual([
+      expect(gameUsersList).toMatchObject([
         {
-          userId: createGame.userIds[0],
+          user: { id: hostId, username: 'host' },
           showCode: false,
           testsPassed: 0,
         },
       ]);
-
-      await db
-        .selectFrom('challenge')
-        .where('id', '=', game.id)
-        .selectAll()
-        .executeTakeFirstOrThrow();
-
-      const gameUsers = await db
-        .selectFrom('game_user')
-        .where('game_id', '=', game.id)
-        .selectAll()
-        .execute();
-
-      expect(gameUsers).toHaveLength(1);
     });
   });
 
   describe('byId', () => {
-    test('should get a challenge by id', async () => {
+    test('should get a game by id', async () => {
       const user = await users.create({
         username: 'test',
       });
@@ -121,7 +150,7 @@ describe('Route.Game.Repository', () => {
         content: 'print("Hello, World!")',
       });
 
-      const createGame: CreateGame = {
+      const input: CreateGame = {
         hostId: user.id,
         challengeId: undefined,
         duration: 60,
@@ -130,42 +159,20 @@ describe('Route.Game.Repository', () => {
         userIds: [user.id],
       };
 
-      const { game } = await repository.create(createGame);
+      const { game } = await repository.create(input);
 
       const foundGame = await repository.byId(game.id);
 
       if (!foundGame) throw new Error('Game not found');
 
-      const { challengeId: _, hostId: __, userIds: ___, ...requiremets } = createGame;
-      expect(foundGame.game).toMatchObject(requiremets);
-      expect(foundGame.game.host.id).toBe(createGame.hostId);
+      const { challengeId: _, hostId: __, userIds: ___, ...requirements } = input;
+      expect(foundGame.game).toMatchObject(requirements);
+      expect(foundGame.game.host.id).toBe(input.hostId);
       expect(foundGame.game.challenge.id).toBe(game.challenge.id);
     });
 
-    test('should return undefined if challenge not found', async () => {
-      const user = await users.create({
-        username: 'test',
-      });
-
-      await challenges.create({
-        ownerId: user.id,
-        title: 'Test Challenge',
-        description: 'This is a test challenge',
-        content: 'print("Hello, World!")',
-      });
-
-      const createGame: CreateGame = {
-        hostId: user.id,
-        challengeId: undefined,
-        duration: 60,
-        maxPlayers: 2,
-        allowedLanguages: ['python', 'javascript'],
-        userIds: [user.id],
-      };
-
-      const { game } = await repository.create(createGame);
-
-      const foundGame = await repository.byId(game.id + 1);
+    test('should return undefined if game not found', async () => {
+      const foundGame = await repository.byId(999_999);
 
       expect(foundGame).toBeUndefined();
     });
@@ -173,20 +180,23 @@ describe('Route.Game.Repository', () => {
 
   describe('updateUser', () => {
     test('should update user in game', async () => {
-      const { game, users } = await repository.create(createGame);
+      const { game, users: gameUsers } = await repository.create(createGame);
 
-      if (!users[0]) throw new Error('User list is empty');
+      if (!gameUsers[0]) throw new Error('User list is empty');
 
-      await repository.updateUser(
+      const updated = await repository.updateUser(
         {
           gameId: game.id,
-          userId: users[0].userId,
+          userId: gameUsers[0].user.id,
           code: 'print("Hello, World!")',
           language: 'python',
           testsPassed: 1,
+          matchRank: 1,
         },
         new Date().toISOString()
       );
+
+      expect(updated).toBeTrue();
 
       const updatedGame = await repository.byId(game.id);
       if (!updatedGame) throw new Error('Game not found');
@@ -197,16 +207,34 @@ describe('Route.Game.Repository', () => {
       expect(updatedUser.code).toBe('print("Hello, World!")');
       expect(updatedUser.language).toBe('python');
       expect(updatedUser.testsPassed).toBe(1);
+      expect(updatedUser.matchRank).toBe(1);
       expect(updatedUser.submittedAt).toBeDefined();
-      expect(updatedUser.userId).toBe(users[0].userId);
+      expect(updatedUser.user.id).toBe(gameUsers[0].user.id);
+    });
+
+    test('should return false when game user does not exist', async () => {
+      const updated = await repository.updateUser(
+        {
+          gameId: 999_999,
+          userId: hostId,
+          code: 'code',
+          language: 'python',
+          testsPassed: 0,
+        },
+        new Date().toISOString()
+      );
+
+      expect(updated).toBeFalse();
     });
   });
 
   describe('endGame', () => {
-    test('should end game', async () => {
+    test('should end game and reject ending twice', async () => {
       const { game } = await repository.create(createGame);
 
-      await repository.endGame(game.id);
+      expect(await repository.endGame(game.id)).toBe('ended');
+      expect(await repository.endGame(game.id)).toBe('already_ended');
+      expect(await repository.endGame(999_999)).toBe('not_found');
 
       const endedGame = await repository.byId(game.id);
       if (!endedGame) throw new Error('Game not found');
@@ -217,15 +245,17 @@ describe('Route.Game.Repository', () => {
 
   describe('shareCode', () => {
     test('should share code', async () => {
-      const { game, users } = await repository.create(createGame);
+      const { game, users: gameUsers } = await repository.create(createGame);
 
-      if (!users[0]) throw new Error('User list is empty');
+      if (!gameUsers[0]) throw new Error('User list is empty');
 
-      await repository.shareCode({
+      const updated = await repository.shareCode({
         gameId: game.id,
-        userId: users[0].userId,
+        userId: gameUsers[0].user.id,
         showCode: true,
       });
+
+      expect(updated).toBeTrue();
 
       const updatedGame = await repository.byId(game.id);
       if (!updatedGame) throw new Error('Game not found');
@@ -249,6 +279,7 @@ describe('Route.Game.Repository', () => {
       if (!games[0]) throw new Error('Game not found');
 
       expect(games[0].game.host.id).toBe(user.id);
+      expect(games[0].user.user.id).toBe(user.id);
     });
   });
 });

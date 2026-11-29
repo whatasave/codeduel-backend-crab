@@ -6,7 +6,15 @@ import { Type } from '@sinclair/typebox';
 import { loggerDecorator } from '@/middleware/logger';
 import { User } from '@/route/user/data';
 
-import { CreateGame, Game, GameOfUser, GameWithUserData, ShareCode, UpdateGameUser } from './data';
+import {
+  CreateGame,
+  Game,
+  GameMode,
+  GameOfUser,
+  GameWithUserData,
+  ShareCode,
+  UpdateGameUser,
+} from './data';
 import type { GameService } from './service';
 
 export class GameController {
@@ -17,13 +25,45 @@ export class GameController {
 
   setup(): NodeBuilder {
     return routes({ middleware: loggerDecorator(this.logger) })
-      .use(this.byId)
+      .use(this.all)
+      .use(this.modes)
       .use(this.create)
       .use(this.submit)
-      .use(this.endGame)
       .use(this.shareCode)
-      .use(this.byUserId);
+      .use(this.byUserId)
+      .use(this.endGame)
+      .use(this.byId);
   }
+
+  all = route<{ logger: Logger }>(
+    validated({
+      method: 'GET',
+      path: '/',
+      schema: {
+        response: {
+          200: Type.Array(GameWithUserData),
+        },
+      },
+      handler: async ({ logger }) => {
+        return { status: 200, body: await this.gameService.all(logger) };
+      },
+    })
+  );
+
+  modes = route<{ logger: Logger }>(
+    validated({
+      method: 'GET',
+      path: '/modes',
+      schema: {
+        response: {
+          200: Type.Array(GameMode),
+        },
+      },
+      handler: async ({ logger }) => {
+        return { status: 200, body: await this.gameService.modes(logger) };
+      },
+    })
+  );
 
   byId = route<{ logger: Logger }>(
     validated({
@@ -73,10 +113,12 @@ export class GameController {
         body: UpdateGameUser,
         response: {
           204: Type.Undefined(),
+          404: Type.Undefined(),
         },
       },
       handler: async ({ body, logger }) => {
-        await this.gameService.updateSubmission(body, logger);
+        const updated = await this.gameService.updateSubmission(body, logger);
+        if (!updated) return { status: 404 };
 
         return { status: 204 };
       },
@@ -89,14 +131,18 @@ export class GameController {
       path: '/:id/end',
       schema: {
         params: {
-          id: User.properties.id,
+          id: Game.properties.id,
         },
         response: {
           204: Type.Undefined(),
+          404: Type.Undefined(),
+          409: Type.Undefined(),
         },
       },
       handler: async ({ params, logger }) => {
-        await this.gameService.endGame(params.id, logger);
+        const result = await this.gameService.endGame(params.id, logger);
+        if (result === 'not_found') return { status: 404 };
+        if (result === 'already_ended') return { status: 409 };
 
         return { status: 204 };
       },
@@ -111,10 +157,12 @@ export class GameController {
         body: ShareCode,
         response: {
           204: Type.Undefined(),
+          404: Type.Undefined(),
         },
       },
       handler: async ({ body, logger }) => {
-        await this.gameService.shareCode(body, logger);
+        const updated = await this.gameService.shareCode(body, logger);
+        if (!updated) return { status: 404 };
 
         return { status: 204 };
       },

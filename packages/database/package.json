@@ -18,6 +18,7 @@
     "reset": "bun rollback && bun migrate && bun generate",
     "seed:mock_challenges": "bun --env-file ../../.env kysely seed:run --specific mock_challenges",
     "seed:roles": "bun --env-file ../../.env kysely seed:run --specific roles",
+    "seed:game_modes": "bun --env-file ../../.env kysely seed:run --specific game_modes",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

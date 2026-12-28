@@ -22,7 +22,12 @@ describe('Route.Auth.Service', () => {
   const config = {
     jwt: { issuer: 'issuer', audience: 'audience' },
     accessToken: { secret: 'access-token-secret', expiresIn: 3600 },
-    refreshToken: { secret: 'refresh-token-secret', expiresIn: 86400, cleanupInterval: 3600 },
+    refreshToken: {
+      secret: 'refresh-token-secret',
+      expiresIn: 86400,
+      cleanupInterval: 3600,
+      cookie: { name: 'refresh-token' },
+    },
     csrfToken: {
       secret: 'csrf-token-secret',
       headerName: 'X-CSRF-Token',

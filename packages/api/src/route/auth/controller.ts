@@ -13,7 +13,7 @@ import { createCookie, parseCookies } from '@/utils/cookie';
 import { getIp } from '@/utils/ip';
 
 import type { Config } from './config';
-import type { JwtRefreshToken } from './data';
+import { LobbyUser, VerifyTokenPayload, type JwtRefreshToken } from './data';
 import { GithubAuthProvider } from './github/provider';
 import { GitlabAuthProvider } from './gitlab/provider';
 import type { AuthProvider } from './provider';
@@ -44,31 +44,36 @@ export class AuthController {
 
   setup(): NodeBuilder {
     return routes({ middleware: loggerDecorator(this.logger) })
-      .use(this.login())
+      .use(this.login('/:provider'))
+      .use(this.login('/:provider/login'))
       .use(this.callback())
-      .use(this.refresh)
-      .use(this.logout);
+      .use(this.validateToken)
+      .use(this.refresh('GET'))
+      .use(this.refresh('POST'))
+      .use(this.logout('GET'))
+      .use(this.logout('POST'));
   }
 
-  login(): NodeBuilder<{ logger: Logger }> {
+  login(path: '/:provider' | '/:provider/login'): NodeBuilder<{ logger: Logger }> {
     return route<{ logger: Logger }>(
       validated({
         method: 'GET',
-        path: '/:provider/login',
+        path,
         schema: {
           params: {
             provider: this.ProviderName,
           },
           query: {
-            redirect: Type.String(),
+            redirect: Type.Optional(Type.String()),
           },
           response: {
             307: Type.String(),
           },
         },
-        handler: async ({ params, query, logger }) => {
+        handler: async ({ params, query, request, logger }) => {
           const { provider } = params;
-          const { redirect } = query;
+          // Without an explicit redirect go back to the page the login started from.
+          const redirect = query.redirect ?? request.headers.get('referer') ?? '/';
           logger.debug('login.start', 'starting login', { provider, redirect });
 
           const state = this.service.encodeState({
@@ -198,156 +203,202 @@ export class AuthController {
     );
   }
 
-  refresh = route<{ logger: Logger }>(
+  validateToken = route<{ logger: Logger }>(
     validated({
       method: 'POST',
-      path: '/refresh',
+      path: '/validate_token',
       schema: {
+        body: VerifyTokenPayload,
         response: {
-          204: Type.Undefined(),
-          403: InvalidCsrfResponse,
+          200: LobbyUser,
+          401: Type.Undefined(),
         },
       },
-      handler: async ({ request, logger }) => {
-        const cookies = parseCookies(request.headers.get('cookie'));
-        const logout = (): Response<204, undefined> => ({
-          status: 204,
-          headers: cookieHeaders(this.service.clearSessionCookies()),
-        });
-
-        if (!this.service.hasCsrfCookie(cookies)) {
-          logger.warn('refresh.csrfCookieMissing', 'no csrf cookie');
-          return invalidCsrf();
-        }
-
-        const csrfToken = this.service.submittedCsrfToken(request.headers, cookies);
-        if (!csrfToken) {
-          logger.warn('refresh.csrfMissing', 'missing or mismatching csrf token');
-          return invalidCsrf();
-        }
-
-        const refreshToken = cookies[this.service.refreshTokenCookieOptions.name];
-        if (!refreshToken) {
-          logger.debug('refresh.noToken', 'no refresh token found');
-          return logout();
-        }
-
-        let payload: JwtRefreshToken;
+      handler: async ({ body, logger }) => {
+        let userId: number;
         try {
-          payload = await this.service.verifyRefreshToken(refreshToken, logger);
+          ({ sub: userId } = await this.service.verifyAccessToken(body.token, logger));
         } catch {
-          return logout();
-        }
-        const { sub: userId, jti, sid } = payload;
-
-        if (!this.service.isCsrfTokenBound(sid, csrfToken)) {
-          logger.warn('refresh.csrfInvalid', 'csrf token not bound to the session', { userId });
-          return invalidCsrf();
+          return { status: 401 };
         }
 
         const user = await this.userService.byId(userId, logger);
         if (!user) {
-          logger.warn('refresh.userNotFound', 'user not found', { userId });
-          return logout();
+          logger.warn('validateToken.userNotFound', 'user not found', { userId });
+          return { status: 401 };
         }
-
-        const permissions = await this.permissionService.byUserId(user.id, logger);
-
-        const now = Date.now();
-        const newJti = randomUUIDv7();
-        const newAccessToken = await this.service.accessToken(
-          user,
-          permissions.map((p) => p.id),
-          sid,
-          now,
-          logger
-        );
-        const newRefreshToken = await this.service.refreshToken(user, sid, newJti, now, logger);
-
-        const responseHeaders = cookieHeaders(
-          this.service.sessionCookies({
-            accessToken: newAccessToken,
-            refreshToken: newRefreshToken,
-            sessionId: sid,
-          })
-        );
-
-        const rotation = await this.service.rotateRefreshToken(payload, newJti, now, logger);
-        if (rotation.status === 'reused') {
-          logger.warn('refresh.tokenReused', 'refresh token reused, session revoked', {
-            userId,
-            sessionId: rotation.sessionId,
-          });
-          return logout();
-        }
-        if (rotation.status === 'invalid') {
-          logger.warn('refresh.sessionNotFound', 'session not found', { jti, userId });
-          return logout();
-        }
-
-        logger.info('refresh.success', 'refreshed tokens', { userId: user.id });
 
         return {
-          status: 204,
-          headers: responseHeaders,
+          status: 200,
+          body: {
+            id: user.id,
+            username: user.username,
+            name: user.name,
+            avatar: user.avatar,
+            backgroundImage: user.backgroundImage,
+          },
         };
       },
     })
   );
 
-  logout = route<{ logger: Logger }>(
-    validated({
-      method: 'POST',
-      path: '/logout',
-      schema: {
-        response: {
-          204: Type.Undefined(),
-          403: InvalidCsrfResponse,
+  refresh(method: 'GET' | 'POST'): NodeBuilder<{ logger: Logger }> {
+    return route<{ logger: Logger }>(
+      validated({
+        method,
+        path: '/refresh',
+        schema: {
+          response: {
+            204: Type.Undefined(),
+            401: Type.Undefined(),
+            403: InvalidCsrfResponse,
+          },
         },
-      },
-      handler: async ({ request, logger }) => {
-        const cookies = parseCookies(request.headers.get('cookie'));
+        handler: async ({ request, logger }) => {
+          const cookies = parseCookies(request.headers.get('cookie'));
+          const logout = (): Response<401, undefined> => ({
+            status: 401,
+            headers: cookieHeaders(this.service.clearSessionCookies()),
+          });
 
-        if (!this.service.hasCsrfCookie(cookies)) {
-          logger.warn('logout.csrfCookieMissing', 'no csrf cookie');
-          return invalidCsrf();
-        }
-
-        const csrfToken = this.service.submittedCsrfToken(request.headers, cookies);
-        if (!csrfToken) {
-          logger.warn('logout.csrfMissing', 'missing or mismatching csrf token');
-          return invalidCsrf();
-        }
-
-        const refreshToken = cookies[this.service.refreshTokenCookieOptions.name];
-        if (!refreshToken) {
-          logger.debug('logout.noToken', 'logout without refresh token, clearing cookies only');
-        } else {
-          try {
-            const { sub: userId, sid } = await this.service.verifyRefreshToken(
-              refreshToken,
-              logger
-            );
-            if (!this.service.isCsrfTokenBound(sid, csrfToken)) {
-              logger.warn('logout.csrfInvalid', 'csrf token not bound to the session', { userId });
-              return invalidCsrf();
-            }
-            await this.service.deleteSession(sid, logger);
-            logger.info('logout.success', 'user logged out', { userId });
-          } catch (error) {
-            logger.warn('logout.verifyError', 'failed to verify refresh token during logout', {
-              error: logger.errorData(error),
-            });
+          if (!this.service.hasCsrfCookie(cookies)) {
+            logger.warn('refresh.csrfCookieMissing', 'no csrf cookie');
+            return invalidCsrf();
           }
-        }
 
-        return {
-          status: 204,
-          headers: cookieHeaders(this.service.clearSessionCookies()),
-        };
-      },
-    })
-  );
+          const csrfToken = this.service.submittedCsrfToken(request.headers, cookies);
+          if (!csrfToken) {
+            logger.warn('refresh.csrfMissing', 'missing or mismatching csrf token');
+            return invalidCsrf();
+          }
+
+          const refreshToken = cookies[this.service.refreshTokenCookieOptions.name];
+          if (!refreshToken) {
+            logger.debug('refresh.noToken', 'no refresh token found');
+            return logout();
+          }
+
+          let payload: JwtRefreshToken;
+          try {
+            payload = await this.service.verifyRefreshToken(refreshToken, logger);
+          } catch {
+            return logout();
+          }
+          const { sub: userId, jti, sid } = payload;
+
+          if (!this.service.isCsrfTokenBound(sid, csrfToken)) {
+            logger.warn('refresh.csrfInvalid', 'csrf token not bound to the session', { userId });
+            return invalidCsrf();
+          }
+
+          const user = await this.userService.byId(userId, logger);
+          if (!user) {
+            logger.warn('refresh.userNotFound', 'user not found', { userId });
+            return logout();
+          }
+
+          const permissions = await this.permissionService.byUserId(user.id, logger);
+
+          const now = Date.now();
+          const newJti = randomUUIDv7();
+          const newAccessToken = await this.service.accessToken(
+            user,
+            permissions.map((p) => p.id),
+            sid,
+            now,
+            logger
+          );
+          const newRefreshToken = await this.service.refreshToken(user, sid, newJti, now, logger);
+
+          const responseHeaders = cookieHeaders(
+            this.service.sessionCookies({
+              accessToken: newAccessToken,
+              refreshToken: newRefreshToken,
+              sessionId: sid,
+            })
+          );
+
+          const rotation = await this.service.rotateRefreshToken(payload, newJti, now, logger);
+          if (rotation.status === 'reused') {
+            logger.warn('refresh.tokenReused', 'refresh token reused, session revoked', {
+              userId,
+              sessionId: rotation.sessionId,
+            });
+            return logout();
+          }
+          if (rotation.status === 'invalid') {
+            logger.warn('refresh.sessionNotFound', 'session not found', { jti, userId });
+            return logout();
+          }
+
+          logger.info('refresh.success', 'refreshed tokens', { userId: user.id });
+
+          return {
+            status: 204,
+            headers: responseHeaders,
+          };
+        },
+      })
+    );
+  }
+
+  logout(method: 'GET' | 'POST'): NodeBuilder<{ logger: Logger }> {
+    return route<{ logger: Logger }>(
+      validated({
+        method,
+        path: '/logout',
+        schema: {
+          response: {
+            204: Type.Undefined(),
+            403: InvalidCsrfResponse,
+          },
+        },
+        handler: async ({ request, logger }) => {
+          const cookies = parseCookies(request.headers.get('cookie'));
+
+          if (!this.service.hasCsrfCookie(cookies)) {
+            logger.warn('logout.csrfCookieMissing', 'no csrf cookie');
+            return invalidCsrf();
+          }
+
+          const csrfToken = this.service.submittedCsrfToken(request.headers, cookies);
+          if (!csrfToken) {
+            logger.warn('logout.csrfMissing', 'missing or mismatching csrf token');
+            return invalidCsrf();
+          }
+
+          const refreshToken = cookies[this.service.refreshTokenCookieOptions.name];
+          if (!refreshToken) {
+            logger.debug('logout.noToken', 'logout without refresh token, clearing cookies only');
+          } else {
+            try {
+              const { sub: userId, sid } = await this.service.verifyRefreshToken(
+                refreshToken,
+                logger
+              );
+              if (!this.service.isCsrfTokenBound(sid, csrfToken)) {
+                logger.warn('logout.csrfInvalid', 'csrf token not bound to the session', {
+                  userId,
+                });
+                return invalidCsrf();
+              }
+              await this.service.deleteSession(sid, logger);
+              logger.info('logout.success', 'user logged out', { userId });
+            } catch (error) {
+              logger.warn('logout.verifyError', 'failed to verify refresh token during logout', {
+                error: logger.errorData(error),
+              });
+            }
+          }
+
+          return {
+            status: 204,
+            headers: cookieHeaders(this.service.clearSessionCookies()),
+          };
+        },
+      })
+    );
+  }
 }
 
 const InvalidCsrfResponse = Type.Object({

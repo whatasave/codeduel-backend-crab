@@ -5,8 +5,9 @@ import { Type } from '@sinclair/typebox';
 
 import { loggerDecorator } from '@/middleware/logger';
 import type { AuthMiddleware } from '@/route/auth/middleware';
+import { PathId } from '@/utils/id';
 
-import { User } from './data';
+import { User, UserListItem } from './data';
 import type { UserService } from './service';
 
 export class UserController {
@@ -19,6 +20,7 @@ export class UserController {
   setup(): NodeBuilder {
     return routes({ middleware: loggerDecorator(this.logger) })
       .use(this.users)
+      .use(this.list)
       .use(this.byId)
       .use(this.profile());
   }
@@ -45,12 +47,27 @@ export class UserController {
     })
   );
 
+  list = route<{ logger: Logger }>(
+    validated({
+      method: 'GET',
+      path: '/list',
+      schema: {
+        response: {
+          200: Type.Array(UserListItem),
+        },
+      },
+      handler: async ({ logger }) => {
+        return { status: 200, body: await this.userService.list(logger) };
+      },
+    })
+  );
+
   byId = route<{ logger: Logger }>(
     validated({
       method: 'GET',
       path: '/:id',
       schema: {
-        params: { id: Type.Number() },
+        params: { id: PathId },
         response: {
           200: User,
           404: Type.Undefined(),

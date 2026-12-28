@@ -6,6 +6,7 @@ import {
   type Select,
 } from '@codeduel-backend-crab/database';
 
+import type { TestCase } from '@/route/challenge/data';
 import { ChallengeRepository } from '@/route/challenge/repository';
 import type { User } from '@/route/user/data';
 import { UserRepository } from '@/route/user/repository';
@@ -23,7 +24,7 @@ import type {
 
 type SelectedChallenge = Select<'challenge'> & {
   owner: Select<'user'>;
-  test_cases: Select<'test_case'>[];
+  test_cases: TestCase[];
 };
 
 type SelectedGameUser = Select<'game_user'> & {
@@ -78,8 +79,10 @@ export class GameRepository {
               jsonArrayFrom(
                 eb
                   .selectFrom('test_case')
-                  .whereRef('test_case.challenge_id', '=', 'challenge.id')
-                  .selectAll()
+                  .whereRef('challenge_id', '=', 'challenge.id')
+                  .where('hidden', '=', false)
+                  .orderBy('test_case.id')
+                  .select(['input', 'output'])
               ).as('test_cases')
             )
             .select((eb) =>
@@ -245,8 +248,10 @@ export class GameRepository {
                     jsonArrayFrom(
                       eb
                         .selectFrom('test_case')
-                        .whereRef('test_case.challenge_id', '=', 'challenge.id')
-                        .selectAll()
+                        .whereRef('challenge_id', '=', 'challenge.id')
+                        .where('hidden', '=', false)
+                        .orderBy('test_case.id')
+                        .select(['input', 'output'])
                     ).as('test_cases')
                   )
                   .select((eb) =>
@@ -311,7 +316,7 @@ export class GameRepository {
   static selectToGameUser(gameUser: SelectedGameUser): GameOfUser['user'] {
     return {
       user: UserRepository.selectToUser(gameUser.user),
-      code: gameUser.code ?? undefined,
+      code: gameUser.show_code ? (gameUser.code ?? undefined) : undefined,
       language: gameUser.language ?? undefined,
       testsPassed: gameUser.tests_passed,
       showCode: gameUser.show_code,

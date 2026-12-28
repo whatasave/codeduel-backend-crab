@@ -140,6 +140,15 @@ describe('Route.Game.Controller', () => {
       expect(result.status).toBe(404);
       expect(result.body).toBeNull();
     });
+
+    test.each(['1.5', '99999999999'])('should return 400 if id is %s', async (id) => {
+      const spy = spyOn(service, 'byId');
+
+      const result = await router.handle(new Request(`http://localhost/${id}`, { method: 'GET' }));
+
+      expect(result.status).toBe(400);
+      expect(spy).not.toHaveBeenCalled();
+    });
   });
 
   describe('create', () => {
@@ -242,6 +251,17 @@ describe('Route.Game.Controller', () => {
 
       expect(result.status).toBe(409);
     });
+
+    test.each(['1.5', '99999999999'])('should return 400 if id is %s', async (id) => {
+      const spy = spyOn(service, 'endGame');
+
+      const result = await router.handle(
+        new Request(`http://localhost/${id}/end`, { method: 'POST' })
+      );
+
+      expect(result.status).toBe(400);
+      expect(spy).not.toHaveBeenCalled();
+    });
   });
 
   describe('shareCode', () => {
@@ -293,6 +313,17 @@ describe('Route.Game.Controller', () => {
       expect(spyByUserId).toHaveBeenCalledWith(1, expect.any(Object));
       expect(result.status).toBe(200);
       expect(await result.json()).toEqual([mockGamesOfUser]);
+    });
+
+    test.each(['1.5', '99999999999'])('should return 400 if id is %s', async (id) => {
+      const spy = spyOn(service, 'byUserId');
+
+      const result = await router.handle(
+        new Request(`http://localhost/user/${id}`, { method: 'GET' })
+      );
+
+      expect(result.status).toBe(400);
+      expect(spy).not.toHaveBeenCalled();
     });
   });
 });

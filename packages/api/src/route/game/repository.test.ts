@@ -2,11 +2,12 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 
 import type { Database } from '@codeduel-backend-crab/database';
 
+import type { TestCase } from '@/route/challenge/data';
 import { ChallengeRepository } from '@/route/challenge/repository';
 import { UserRepository } from '@/route/user/repository';
 import { setupTestDatabase } from '@/utils/test';
 
-import type { CreateGame } from './data';
+import type { CreateGame, Game, GameUser } from './data';
 import { GameRepository } from './repository';
 
 describe('Route.Game.Repository', () => {
@@ -55,6 +56,75 @@ describe('Route.Game.Repository', () => {
     };
   });
 
+  const createGamesWithTestCases = async (): Promise<{ first: Game; second: Game }> => {
+    if (createGame.challengeId === undefined) throw new Error('Should never happen');
+    const otherChallenge = await challenges.create({
+      ownerId: createGame.hostId,
+      title: 'Other Challenge',
+      description: 'This is another challenge',
+      content: 'print("Hello!")',
+    });
+    // Ids differ from the challenge ids and are inserted out of order on purpose.
+    await db
+      .insertInto('test_case')
+      .values([
+        { id: 106, challenge_id: otherChallenge.id, input: 'b-2', output: 'out-b2', hidden: false },
+        { id: 105, challenge_id: otherChallenge.id, input: 'b-h', output: 'out-bh', hidden: true },
+        { id: 104, challenge_id: otherChallenge.id, input: 'b-1', output: 'out-b1', hidden: false },
+        {
+          id: 103,
+          challenge_id: createGame.challengeId,
+          input: 'a-2',
+          output: 'out-a2',
+          hidden: false,
+        },
+        {
+          id: 102,
+          challenge_id: createGame.challengeId,
+          input: 'a-h',
+          output: 'out-ah',
+          hidden: true,
+        },
+        {
+          id: 101,
+          challenge_id: createGame.challengeId,
+          input: 'a-1',
+          output: 'out-a1',
+          hidden: false,
+        },
+      ])
+      .execute();
+
+    const { game: first } = await repository.create(createGame);
+    const { game: second } = await repository.create({
+      ...createGame,
+      challengeId: otherChallenge.id,
+    });
+    return { first, second };
+  };
+
+  const firstTestCases = [
+    { input: 'a-1', output: 'out-a1' },
+    { input: 'a-2', output: 'out-a2' },
+  ];
+  const secondTestCases = [
+    { input: 'b-1', output: 'out-b1' },
+    { input: 'b-2', output: 'out-b2' },
+  ];
+
+  const createSharedAndPrivateGames = async (): Promise<{ shared: Game; hidden: Game }> => {
+    const { game: shared } = await repository.create(createGame);
+    const { game: hidden } = await repository.create(createGame);
+    for (const { id: gameId } of [shared, hidden]) {
+      await repository.updateUser(
+        { gameId, userId: hostId, code: 'secret', language: 'python', testsPassed: 1 },
+        new Date().toISOString()
+      );
+    }
+    await repository.shareCode({ gameId: shared.id, userId: hostId, showCode: true });
+    return { shared, hidden };
+  };
+
   describe('modes', () => {
     test('should list all game modes', async () => {
       const modes = await repository.modes();
@@ -71,6 +141,38 @@ describe('Route.Game.Repository', () => {
       const all = await repository.all();
 
       expect(all).toEqual([created]);
+    });
+
+    test('should return the most recent games first', async () => {
+      const { game: first } = await repository.create(createGame);
+      const { game: second } = await repository.create(createGame);
+      const { game: third } = await repository.create(createGame);
+
+      const all = await repository.all();
+
+      expect(all.map(({ game }) => game.id)).toEqual([third.id, second.id, first.id]);
+    });
+
+    test('should only return the visible test cases of each challenge, ordered by id', async () => {
+      await createGamesWithTestCases();
+
+      const all = await repository.all();
+
+      expect(all.map(({ game }) => game.challenge.testCases)).toEqual([
+        secondTestCases,
+        firstTestCases,
+      ]);
+    });
+
+    test('should only return the code of users who share it', async () => {
+      const { shared, hidden } = await createSharedAndPrivateGames();
+
+      const all = await repository.all();
+
+      const codesOf = (id: Game['id']): (string | undefined)[] | undefined =>
+        all.find(({ game }) => game.id === id)?.users.map(({ code }) => code);
+      expect(codesOf(shared.id)).toEqual(['secret']);
+      expect(codesOf(hidden.id)).toEqual([undefined]);
     });
   });
 
@@ -171,6 +273,35 @@ describe('Route.Game.Repository', () => {
       expect(foundGame.game.challenge.id).toBe(game.challenge.id);
     });
 
+    test('should return no mode if the game has none', async () => {
+      const { game } = await repository.create({ ...createGame, modeId: undefined });
+
+      const foundGame = await repository.byId(game.id);
+
+      expect(foundGame?.game.id).toBe(game.id);
+      expect(foundGame?.game.mode).toBeUndefined();
+    });
+
+    test('should only return the visible test cases of the challenge, ordered by id', async () => {
+      const { first, second } = await createGamesWithTestCases();
+
+      const foundFirst = await repository.byId(first.id);
+      const foundSecond = await repository.byId(second.id);
+
+      expect(foundFirst?.game.challenge.testCases).toEqual(firstTestCases);
+      expect(foundSecond?.game.challenge.testCases).toEqual(secondTestCases);
+    });
+
+    test('should only return the code of users who share it', async () => {
+      const { shared, hidden } = await createSharedAndPrivateGames();
+
+      const foundShared = await repository.byId(shared.id);
+      const foundHidden = await repository.byId(hidden.id);
+
+      expect(foundShared?.users.map(({ code }) => code)).toEqual(['secret']);
+      expect(foundHidden?.users.map(({ code }) => code)).toEqual([undefined]);
+    });
+
     test('should return undefined if game not found', async () => {
       const foundGame = await repository.byId(999_999);
 
@@ -204,7 +335,15 @@ describe('Route.Game.Repository', () => {
       const updatedUser = updatedGame.users[0];
       if (!updatedUser) throw new Error('User not found');
 
-      expect(updatedUser.code).toBe('print("Hello, World!")');
+      const saved = await db
+        .selectFrom('game_user')
+        .where('game_id', '=', game.id)
+        .where('user_id', '=', gameUsers[0].user.id)
+        .select('code')
+        .executeTakeFirstOrThrow();
+
+      expect(saved.code).toBe('print("Hello, World!")');
+      expect(updatedUser.code).toBeUndefined();
       expect(updatedUser.language).toBe('python');
       expect(updatedUser.testsPassed).toBe(1);
       expect(updatedUser.matchRank).toBe(1);
@@ -265,6 +404,16 @@ describe('Route.Game.Repository', () => {
 
       expect(updatedUser.showCode).toBe(true);
     });
+
+    test('should return false when game user does not exist', async () => {
+      const updated = await repository.shareCode({
+        gameId: 999_999,
+        userId: hostId,
+        showCode: true,
+      });
+
+      expect(updated).toBeFalse();
+    });
   });
 
   describe('byUserId', () => {
@@ -280,6 +429,31 @@ describe('Route.Game.Repository', () => {
 
       expect(games[0].game.host.id).toBe(user.id);
       expect(games[0].user.user.id).toBe(user.id);
+    });
+
+    test('should only return the visible test cases of each challenge, ordered by id', async () => {
+      const { first, second } = await createGamesWithTestCases();
+
+      const games = await repository.byUserId(createGame.hostId);
+
+      expect(games).toHaveLength(2);
+      const testCasesOf = (id: Game['id']): TestCase[] | undefined =>
+        games.find(({ game }) => game.id === id)?.game.challenge.testCases;
+      expect(testCasesOf(first.id)).toEqual(firstTestCases);
+      expect(testCasesOf(second.id)).toEqual(secondTestCases);
+    });
+
+    test('should only return the code of users who share it', async () => {
+      const { shared, hidden } = await createSharedAndPrivateGames();
+
+      const games = await repository.byUserId(hostId);
+
+      expect(games).toHaveLength(2);
+      const userOf = (id: Game['id']): GameUser | undefined =>
+        games.find(({ game }) => game.id === id)?.user;
+      expect(userOf(shared.id)?.code).toBe('secret');
+      expect(userOf(hidden.id)?.showCode).toBeFalse();
+      expect(userOf(hidden.id)?.code).toBeUndefined();
     });
   });
 });

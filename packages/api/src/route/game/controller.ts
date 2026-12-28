@@ -4,11 +4,9 @@ import { validated } from '@glass-cannon/typebox';
 import { Type } from '@sinclair/typebox';
 
 import { loggerDecorator } from '@/middleware/logger';
-import { User } from '@/route/user/data';
 
 import {
   CreateGame,
-  Game,
   GameMode,
   GameOfUser,
   GameWithUserData,
@@ -16,6 +14,9 @@ import {
   UpdateGameUser,
 } from './data';
 import type { GameService } from './service';
+
+// Not Type.Integer(): params are converted before validation, which would turn "1.5" into 1.
+const PathId = Type.Number({ multipleOf: 1, minimum: 1, maximum: 2147483647 });
 
 export class GameController {
   constructor(
@@ -71,7 +72,7 @@ export class GameController {
       path: '/:id',
       schema: {
         params: {
-          id: Game.properties.id,
+          id: PathId,
         },
         response: {
           200: GameWithUserData,
@@ -131,7 +132,7 @@ export class GameController {
       path: '/:id/end',
       schema: {
         params: {
-          id: Game.properties.id,
+          id: PathId,
         },
         response: {
           204: Type.Undefined(),
@@ -175,7 +176,7 @@ export class GameController {
       path: '/user/:id',
       schema: {
         params: {
-          id: User.properties.id,
+          id: PathId,
         },
         response: {
           200: Type.Array(GameOfUser),

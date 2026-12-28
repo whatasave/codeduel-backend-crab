@@ -8,13 +8,17 @@ import { randomUUIDv7 } from 'bun';
 
 import { loggerDecorator } from '@/middleware/logger';
 import type { PermissionService } from '@/route/permission/service';
-import { User } from '@/route/user/data';
 import type { UserService } from '@/route/user/service';
 import { createCookie, parseCookies } from '@/utils/cookie';
 import { getIp } from '@/utils/ip';
 
 import type { Config } from './config';
-import { ValidateTokenRequest, type JwtRefreshToken } from './data';
+import {
+  ValidatedUser,
+  ValidateTokenRequest,
+  type JwtAccessToken,
+  type JwtRefreshToken,
+} from './data';
 import { GithubAuthProvider } from './github/provider';
 import { GitlabAuthProvider } from './gitlab/provider';
 import type { AuthMiddleware } from './middleware';
@@ -362,24 +366,28 @@ export class AuthController {
         schema: {
           body: ValidateTokenRequest,
           response: {
-            200: User,
-            401: Type.Undefined(),
+            200: ValidatedUser,
+            401: InvalidTokenResponse,
           },
         },
         handler: async ({ body, logger }) => {
+          let payload: JwtAccessToken;
           try {
-            const payload = await this.service.verifyAccessToken(body.token, logger);
-            const user = await this.userService.byId(payload.sub, logger);
-            if (!user) {
-              logger.warn('validateToken.userNotFound', 'user not found for valid token', {
-                userId: payload.sub,
-              });
-              return { status: 401 };
-            }
-            return { status: 200, body: user };
+            payload = await this.service.verifyAccessToken(body.token, logger);
           } catch {
-            return { status: 401 };
+            return invalidToken();
           }
+
+          const user = await this.userService.byId(payload.sub, logger);
+          if (!user) {
+            logger.warn('validateToken.userNotFound', 'user not found for valid token', {
+              userId: payload.sub,
+            });
+            return invalidToken();
+          }
+
+          const { id, username, name, avatar, backgroundImage } = user;
+          return { status: 200, body: { id, username, name, avatar, backgroundImage } };
         },
       })
     );
@@ -395,6 +403,18 @@ function invalidCsrf(): Response<403, Static<typeof InvalidCsrfResponse>> {
   return {
     status: 403,
     body: { error: 'Invalid or missing CSRF token', code: 'INVALID_CSRF_TOKEN' },
+  };
+}
+
+const InvalidTokenResponse = Type.Object({
+  error: Type.String(),
+  code: Type.Union([Type.Literal('INVALID_TOKEN'), Type.Literal('INVALID_SERVICE_TOKEN')]),
+});
+
+function invalidToken(): Response<401, Static<typeof InvalidTokenResponse>> {
+  return {
+    status: 401,
+    body: { error: 'Invalid token', code: 'INVALID_TOKEN' },
   };
 }
 

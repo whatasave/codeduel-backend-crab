@@ -11,8 +11,10 @@ import {
 } from 'bun:test';
 
 import { Logger } from '@codeduel-backend-crab/logger';
-import { Router } from '@glass-cannon/router';
+import { Router, routes } from '@glass-cannon/router';
 
+import { errorHandler } from '@/middleware/errors';
+import { loggerDecorator } from '@/middleware/logger';
 import type { PermissionRepository } from '@/route/permission/repository';
 import { PermissionService } from '@/route/permission/service';
 import type { User } from '@/route/user/data';
@@ -129,16 +131,27 @@ describe('Route.Auth.Controller', () => {
       username: 'username',
       name: 'Name',
       avatar: 'avatar.png',
+      backgroundImage: 'background.png',
+      biography: 'biography',
       createdAt: mockDate,
       updatedAt: mockDate,
     };
+    const invalidToken = { error: 'Invalid token', code: 'INVALID_TOKEN' };
+    const invalidServiceToken = {
+      error: 'Invalid or missing service token',
+      code: 'INVALID_SERVICE_TOKEN',
+    };
 
-    const validate = (body: unknown, serviceToken?: string): Response | Promise<Response> => {
+    const validate = (
+      body: unknown,
+      serviceToken?: string,
+      target: Router = router
+    ): Response | Promise<Response> => {
       const headers = new Headers({ 'Content-Type': 'application/json' });
       if (serviceToken !== undefined) {
         headers.set(config.serviceAuth.headerName, serviceToken);
       }
-      return router.handle(
+      return target.handle(
         new Request('http://localhost/validate_token', {
           method: 'POST',
           headers,
@@ -154,11 +167,13 @@ describe('Route.Auth.Controller', () => {
       const invalid = await validate({ token: mockAccessToken }, 'wrong-token');
 
       expect(missing.status).toBe(401);
+      expect(await missing.json()).toEqual(invalidServiceToken);
       expect(invalid.status).toBe(401);
+      expect(await invalid.json()).toEqual(invalidServiceToken);
       expect(spyVerify).not.toHaveBeenCalled();
     });
 
-    test('should return the user for a valid access token', async () => {
+    test('should return only the public user fields for a valid access token', async () => {
       const spyVerify = spyOn(service, 'verifyAccessToken').mockResolvedValue({
         iss: 'codeduel.it',
         aud: 'codeduel.it',
@@ -175,7 +190,13 @@ describe('Route.Auth.Controller', () => {
       expect(spyVerify).toHaveBeenCalledWith(mockAccessToken, expect.any(Object));
       expect(spyById).toHaveBeenCalledWith(mockUser.id, expect.any(Object));
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual(mockUser);
+      expect(await response.json()).toEqual({
+        id: mockUser.id,
+        username: mockUser.username,
+        name: mockUser.name,
+        avatar: mockUser.avatar,
+        backgroundImage: mockUser.backgroundImage,
+      });
     });
 
     test('should return 401 for an invalid access token', async () => {
@@ -184,6 +205,7 @@ describe('Route.Auth.Controller', () => {
       const response = await validate({ token: 'invalid' }, config.serviceAuth.token);
 
       expect(response.status).toBe(401);
+      expect(await response.json()).toEqual(invalidToken);
     });
 
     test('should return 401 when user does not exist', async () => {
@@ -201,6 +223,35 @@ describe('Route.Auth.Controller', () => {
       const response = await validate({ token: mockAccessToken }, config.serviceAuth.token);
 
       expect(response.status).toBe(401);
+      expect(await response.json()).toEqual(invalidToken);
+    });
+
+    test('should return 500 when the user lookup fails', async () => {
+      const logger = Logger.create({ level: 'silent', serviceName: 'test' });
+      const routerWithErrorHandler = Router.from(
+        routes({ middleware: loggerDecorator(logger).pipe(errorHandler(false)) }).use(
+          controller.setup()
+        )
+      );
+      spyOn(service, 'verifyAccessToken').mockResolvedValue({
+        iss: 'codeduel.it',
+        aud: 'codeduel.it',
+        exp: 1234567890,
+        sub: mockUser.id,
+        username: mockUser.username,
+        permissions: [],
+        sid: 1,
+      });
+      spyOn(userService, 'byId').mockRejectedValueOnce(new Error('database unavailable'));
+
+      const response = await validate(
+        { token: mockAccessToken },
+        config.serviceAuth.token,
+        routerWithErrorHandler
+      );
+
+      expect(response.status).toBe(500);
+      expect(await response.text()).toBe('Internal Server Error');
     });
   });
 

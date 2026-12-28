@@ -26,6 +26,7 @@ export const ChallengeWithUser = Type.Object({
   title: Type.String(),
   description: Type.String(),
   content: Type.String(),
+  testCaseCount: Type.Integer(),
   createdAt: Type.String({ format: 'date-time' }),
   updatedAt: Type.String({ format: 'date-time' }),
 });
@@ -40,6 +41,12 @@ export const ChallengeWithUserAndTestCases = Type.Object({
   createdAt: Type.String({ format: 'date-time' }),
   updatedAt: Type.String({ format: 'date-time' }),
   testCases: Type.Array(TestCase),
+});
+
+export type ChallengeWithAllTestCases = Static<typeof ChallengeWithAllTestCases>;
+export const ChallengeWithAllTestCases = Type.Object({
+  ...ChallengeWithUserAndTestCases.properties,
+  hiddenTestCases: Type.Array(TestCase),
 });
 
 export type CreateChallenge = Static<typeof CreateChallenge>;

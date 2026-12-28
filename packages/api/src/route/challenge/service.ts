@@ -1,6 +1,7 @@
 import type { Logger } from '@codeduel-backend-crab/logger';
 
 import type {
+  ChallengeWithAllTestCases,
   ChallengeWithUser,
   ChallengeWithUserAndTestCases,
   CreateChallenge,
@@ -55,7 +56,7 @@ export class ChallengeService {
     return deleted;
   }
 
-  async random(logger?: Logger): Promise<ChallengeWithUserAndTestCases | undefined> {
+  async random(logger?: Logger): Promise<ChallengeWithAllTestCases | undefined> {
     const challenge = await this.challengeRepository.random();
     if (!challenge) logger?.warn('random.empty', 'no challenge available to pick from');
     else logger?.debug('random.success', 'picked random challenge', { challengeId: challenge.id });

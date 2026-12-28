@@ -6,6 +6,7 @@ import { Type } from '@sinclair/typebox';
 import { loggerDecorator } from '@/middleware/logger';
 
 import {
+  ChallengeWithAllTestCases,
   ChallengeWithUser,
   ChallengeWithUserAndTestCases,
   CreateChallenge,
@@ -129,7 +130,7 @@ export class ChallengeController {
       path: '/random',
       schema: {
         response: {
-          200: ChallengeWithUserAndTestCases,
+          200: ChallengeWithAllTestCases,
           404: Type.Undefined(),
         },
       },

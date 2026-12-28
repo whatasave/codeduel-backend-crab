@@ -6,7 +6,16 @@ import { PermissionRepository } from '@/route/permission/repository';
 import { UserNameAlreadyExistsError, type CreateUser } from '@/route/user/data';
 import { UserRepository } from '@/route/user/repository';
 
-import type { Auth, AuthSession, CreateAuthSession, CreateContext, Provider } from './data';
+import type {
+  Auth,
+  AuthSession,
+  CreateAuthSession,
+  CreateContext,
+  ExpiredTokensCleanup,
+  Provider,
+  RefreshTokenRotation,
+  RotateRefreshToken,
+} from './data';
 
 export class AuthRepository {
   constructor(private readonly database: Database) {}
@@ -17,47 +26,55 @@ export class AuthRepository {
     roleId: Role['id'],
     logger?: Logger
   ): Promise<CreateContext> {
-    const authUser = await this.database.transaction().execute(async (tx) => {
-      const userRepository = new UserRepository(tx);
-      const permissionsRepository = new PermissionRepository(tx);
+    return await this.database
+      .transaction()
+      .execute((tx) => this.createInTransaction(tx, provider, user, roleId, logger));
+  }
 
-      const existingUser = await tx
-        .selectFrom('user')
-        .selectAll()
-        .where('username', '=', user.username)
-        .executeTakeFirst();
-      if (existingUser) throw new UserNameAlreadyExistsError(user.username);
+  private async createInTransaction(
+    tx: Database,
+    provider: Provider,
+    user: CreateUser,
+    roleId: Role['id'],
+    logger?: Logger
+  ): Promise<CreateContext> {
+    const userRepository = new UserRepository(tx);
+    const permissionsRepository = new PermissionRepository(tx);
 
-      logger?.debug('create.persisting', 'persisting new user and auth provider', {
-        provider: provider.name,
-        username: user.username,
-      });
-      const newUser = await userRepository.create(user);
+    const existingUser = await tx
+      .selectFrom('user')
+      .selectAll()
+      .where('username', '=', user.username)
+      .executeTakeFirst();
+    if (existingUser) throw new UserNameAlreadyExistsError(user.username);
 
-      const newAuth = await tx
-        .insertInto('auth')
-        .values({
-          user_id: newUser.id,
-          provider: provider.name,
-          provider_id: provider.userId,
-        })
-        .returningAll()
-        .executeTakeFirstOrThrow();
-
-      await permissionsRepository.assignRole(newUser.id, roleId);
-      const permissions = await permissionsRepository.rolePermissions(roleId);
-
-      logger?.info('create.success', 'user and auth provider persisted successfully', {
-        userId: newUser.id,
-      });
-      return {
-        auth: this.selectToAuth(newAuth),
-        user: newUser,
-        permissions,
-      };
+    logger?.debug('create.persisting', 'persisting new user and auth provider', {
+      provider: provider.name,
+      username: user.username,
     });
+    const newUser = await userRepository.create(user);
 
-    return authUser;
+    const newAuth = await tx
+      .insertInto('auth')
+      .values({
+        user_id: newUser.id,
+        provider: provider.name,
+        provider_id: provider.userId,
+      })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+
+    await permissionsRepository.assignRole(newUser.id, roleId);
+    const permissions = await permissionsRepository.rolePermissions(roleId);
+
+    logger?.info('create.success', 'user and auth provider persisted successfully', {
+      userId: newUser.id,
+    });
+    return {
+      auth: this.selectToAuth(newAuth),
+      user: newUser,
+      permissions,
+    };
   }
 
   async createIfNotExists(
@@ -98,7 +115,7 @@ export class AuthRepository {
         };
       }
 
-      return await this.create(provider, user, roleId, logger);
+      return await this.createInTransaction(tx, provider, user, roleId, logger);
     });
 
     return authUser;
@@ -116,6 +133,7 @@ export class AuthRepository {
         ip: session.ip,
         user_agent: session.userAgent,
         provider: session.provider,
+        expires_at: session.expiresAt,
       })
       .returningAll()
       .executeTakeFirstOrThrow();
@@ -135,24 +153,55 @@ export class AuthRepository {
     return session && this.selectToSession(session);
   }
 
-  async updateSession(id: AuthSession['id'], tokenId: AuthSession['tokenId']): Promise<void> {
-    await this.database
-      .updateTable('auth_session')
-      .set({ token_id: tokenId })
-      .where('id', '=', id)
-      .executeTakeFirstOrThrow();
+  async rotateRefreshToken(
+    rotation: RotateRefreshToken,
+    logger?: Logger
+  ): Promise<RefreshTokenRotation> {
+    return await this.database.transaction().execute(async (tx) => {
+      const rotated = await tx
+        .updateTable('auth_session')
+        .set({ token_id: rotation.newTokenId, expires_at: rotation.newExpiresAt })
+        .where('id', '=', rotation.sessionId)
+        .where('token_id', '=', rotation.tokenId)
+        .returningAll()
+        .executeTakeFirst();
+
+      if (rotated) {
+        logger?.debug('rotateRefreshToken.rotated', 'refresh token rotated', {
+          sessionId: rotated.id,
+        });
+        return { status: 'rotated', session: this.selectToSession(rotated) };
+      }
+
+      const revoked = await tx
+        .deleteFrom('auth_session')
+        .where('id', '=', rotation.sessionId)
+        .returning(['id', 'user_id'])
+        .executeTakeFirst();
+
+      if (!revoked) return { status: 'invalid' };
+
+      logger?.warn('rotateRefreshToken.reused', 'refresh token reuse detected, session revoked', {
+        sessionId: revoked.id,
+        userId: revoked.user_id,
+      });
+      return { status: 'reused', sessionId: revoked.id, userId: revoked.user_id };
+    });
   }
 
-  async deleteSession(id: number): Promise<void> {
-    await this.database.deleteFrom('auth_session').where('id', '=', id).executeTakeFirstOrThrow();
+  async deleteExpiredTokens(now: string): Promise<ExpiredTokensCleanup> {
+    const sessions = await this.database
+      .deleteFrom('auth_session')
+      .where('expires_at', '<=', now)
+      .executeTakeFirst();
+
+    return {
+      sessions: Number(sessions.numDeletedRows),
+    };
   }
 
-  async deleteSessionTokenId(tokenId: Exclude<AuthSession['tokenId'], undefined>): Promise<void> {
-    await this.database
-      .updateTable('auth_session')
-      .set({ token_id: null })
-      .where('token_id', '=', tokenId)
-      .executeTakeFirstOrThrow();
+  async deleteSession(id: AuthSession['id']): Promise<void> {
+    await this.database.deleteFrom('auth_session').where('id', '=', id).execute();
   }
 
   private selectToSession(authSession: Select<'auth_session'>): AuthSession {
@@ -163,6 +212,7 @@ export class AuthRepository {
       ip: authSession.ip ?? undefined,
       userAgent: authSession.user_agent ?? undefined,
       provider: authSession.provider,
+      expiresAt: authSession.expires_at ?? undefined,
       createdAt: authSession.created_at,
       updatedAt: authSession.updated_at,
     };

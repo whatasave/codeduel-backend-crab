@@ -73,15 +73,27 @@ describe('Route.Challenge.Controller', () => {
       id: userId,
       username: 'testuser',
       permissions: permissions.map(permission),
+      sessionId: 1,
     });
 
-  const authHeaders = { 'Content-Type': 'application/json', cookie: 'access-token=token' };
+  const authHeaders = (): Record<string, string> => ({
+    'Content-Type': 'application/json',
+    cookie: `access-token=token; csrf-token=${authService.csrfToken(1)}`,
+    'X-CSRF-Token': authService.csrfToken(1),
+  });
 
   beforeAll(async () => {
     authService = new AuthService(
       {} as AuthRepository,
       new PermissionService({} as PermissionRepository),
-      { accessToken: { cookie: { name: 'access-token' } } } as AuthConfig
+      {
+        accessToken: { cookie: { name: 'access-token' } },
+        csrfToken: {
+          secret: 'csrf-secret',
+          headerName: 'X-CSRF-Token',
+          cookie: { name: 'csrf-token' },
+        },
+      } as AuthConfig
     );
     service = new ChallengeService({} as ChallengeRepository);
     controller = new ChallengeController(
@@ -111,7 +123,7 @@ describe('Route.Challenge.Controller', () => {
       const response = await router.handle(
         new Request('http://localhost/', {
           method: 'POST',
-          headers: new Headers(authHeaders),
+          headers: new Headers(authHeaders()),
           body: JSON.stringify(body),
         })
       );
@@ -144,7 +156,7 @@ describe('Route.Challenge.Controller', () => {
       const response = await router.handle(
         new Request('http://localhost/', {
           method: 'POST',
-          headers: new Headers(authHeaders),
+          headers: new Headers(authHeaders()),
           body: JSON.stringify(body),
         })
       );
@@ -195,7 +207,7 @@ describe('Route.Challenge.Controller', () => {
       router.handle(
         new Request('http://localhost/1', {
           method: 'PUT',
-          headers: new Headers(authHeaders),
+          headers: new Headers(authHeaders()),
           body: JSON.stringify(challengeBody),
         })
       );
@@ -249,7 +261,7 @@ describe('Route.Challenge.Controller', () => {
   describe('delete', () => {
     const remove = (): Response | Promise<Response> =>
       router.handle(
-        new Request('http://localhost/1', { method: 'DELETE', headers: new Headers(authHeaders) })
+        new Request('http://localhost/1', { method: 'DELETE', headers: new Headers(authHeaders()) })
       );
 
     test('should delete an own challenge', async () => {

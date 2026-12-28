@@ -141,6 +141,7 @@ describe('Route.User.Controller', () => {
       id: mockUser.id,
       username: mockUser.username,
       permissions: [],
+      sessionId: 1,
     });
 
     const response = await router.handle(

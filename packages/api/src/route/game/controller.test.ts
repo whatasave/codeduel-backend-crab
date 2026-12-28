@@ -62,11 +62,23 @@ describe('Route.Game.Controller', () => {
     body: JSON.stringify(body),
   });
 
+  const authHeaders = (): Record<string, string> => ({
+    cookie: `access-token=token; csrf-token=${authService.csrfToken(1)}`,
+    'X-CSRF-Token': authService.csrfToken(1),
+  });
+
   beforeAll(async () => {
     authService = new AuthService(
       {} as AuthRepository,
       new PermissionService({} as PermissionRepository),
-      { accessToken: { cookie: { name: 'access-token' } } } as AuthConfig
+      {
+        accessToken: { cookie: { name: 'access-token' } },
+        csrfToken: {
+          secret: 'csrf-secret',
+          headerName: 'X-CSRF-Token',
+          cookie: { name: 'csrf-token' },
+        },
+      } as AuthConfig
     );
     service = new GameService({} as GameRepository);
     const controller = new GameController(
@@ -221,13 +233,14 @@ describe('Route.Game.Controller', () => {
         id: 1,
         username: 'testuser',
         permissions: [],
+        sessionId: 1,
       });
       const spy = spyOn(service, 'shareCode').mockResolvedValue(true);
 
       const response = await router.handle(
         new Request(
           'http://localhost/sharecode',
-          json('PATCH', { lobbyId: 1, showCode: true }, { cookie: 'access-token=token' })
+          json('PATCH', { lobbyId: 1, showCode: true }, authHeaders())
         )
       );
 
@@ -240,13 +253,14 @@ describe('Route.Game.Controller', () => {
         id: 1,
         username: 'testuser',
         permissions: [],
+        sessionId: 1,
       });
       const spy = spyOn(service, 'shareCode').mockResolvedValue(true);
 
       const response = await router.handle(
         new Request(
           'http://localhost/sharecode',
-          json('PATCH', { lobbyId: uniqueId, showCode: true }, { cookie: 'access-token=token' })
+          json('PATCH', { lobbyId: uniqueId, showCode: true }, authHeaders())
         )
       );
 

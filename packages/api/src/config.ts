@@ -1,15 +1,18 @@
 import { Config as DatabaseConfig } from '@codeduel-backend-crab/database';
 import { Config as LoggerConfig } from '@codeduel-backend-crab/logger';
-import { Type, type Static } from '@sinclair/typebox';
+import { Type, type StaticDecode } from '@sinclair/typebox';
 import { Value, AssertError } from '@sinclair/typebox/value';
 
 import { CorsOptions } from './cors';
 import { Config as AuthConfig } from './route/auth/config';
 
-export type Config = Static<typeof Config>;
+export type Config = StaticDecode<typeof Config>;
 export const Config = Type.Object({
   host: Type.String({ default: 'localhost' }),
   port: Type.Number({ minimum: 0, maximum: 65535, default: 0 }),
+  baseUrl: Type.Transform(Type.String({ minLength: 1 }))
+    .Decode((url): `${string}/` => (url.endsWith('/') ? (url as `${string}/`) : `${url}/`))
+    .Encode((url) => url),
   descriptiveErrors: Type.Boolean(),
   cors: Type.Optional(CorsOptions),
   database: DatabaseConfig,
@@ -23,6 +26,7 @@ export function loadConfig(): Config {
   const config = {
     host: env.HOST,
     port: env.PORT,
+    baseUrl: env.BASE_URL,
     descriptiveErrors: env.DESCRIPTIVE_ERRORS,
     cors: env.CORS_ALLOWED_ORIGINS && {
       allowedOrigins:
@@ -68,6 +72,7 @@ export function loadConfig(): Config {
       refreshToken: {
         expiresIn: env.REFRESH_TOKEN_EXPIRES_IN,
         secret: env.REFRESH_TOKEN_SECRET,
+        cleanupInterval: env.REFRESH_TOKEN_CLEANUP_INTERVAL,
         cookie: {
           name: env.REFRESH_TOKEN_COOKIE_NAME,
           domain: env.REFRESH_TOKEN_COOKIE_DOMAIN,
@@ -78,33 +83,36 @@ export function loadConfig(): Config {
           sameSite: env.REFRESH_TOKEN_COOKIE_SAME_SITE,
         },
       },
-      userDefaultRole: env.USER_DEFAULT_ROLE,
-      github: {
-        clientId: env.GITHUB_CLIENT_ID,
-        clientSecret: env.GITHUB_CLIENT_SECRET,
-        redirectUri: env.GITHUB_REDIRECT_URI,
-        stateCookie: {
-          name: env.GITHUB_STATE_COOKIE_NAME,
-          domain: env.GITHUB_STATE_COOKIE_DOMAIN,
-          path: env.GITHUB_STATE_COOKIE_PATH,
-          maxAge: env.GITHUB_STATE_COOKIE_MAX_AGE,
-          httpOnly: env.GITHUB_STATE_COOKIE_HTTP_ONLY,
-          secure: env.GITHUB_STATE_COOKIE_SECURE,
-          sameSite: env.GITHUB_STATE_COOKIE_SAME_SITE,
+      csrfToken: {
+        secret: env.CSRF_TOKEN_SECRET,
+        headerName: env.CSRF_TOKEN_HEADER_NAME,
+        cookie: {
+          name: env.CSRF_TOKEN_COOKIE_NAME,
+          domain: env.CSRF_TOKEN_COOKIE_DOMAIN,
+          path: env.CSRF_TOKEN_COOKIE_PATH ?? '/',
+          maxAge: env.CSRF_TOKEN_COOKIE_MAX_AGE,
+          httpOnly: false,
+          secure: env.CSRF_TOKEN_COOKIE_SECURE,
+          sameSite: env.CSRF_TOKEN_COOKIE_SAME_SITE,
         },
       },
-      gitlab: {
-        applicationId: env.GITLAB_APPLICATION_ID,
-        secret: env.GITLAB_SECRET,
-        callbackUri: env.GITLAB_CALLBACK_URI,
+      userDefaultRole: env.USER_DEFAULT_ROLE,
+      providers: {
         stateCookie: {
-          name: env.GITLAB_STATE_COOKIE_NAME,
-          domain: env.GITLAB_STATE_COOKIE_DOMAIN,
-          path: env.GITLAB_STATE_COOKIE_PATH,
-          maxAge: env.GITLAB_STATE_COOKIE_MAX_AGE,
-          httpOnly: env.GITLAB_STATE_COOKIE_HTTP_ONLY,
-          secure: env.GITLAB_STATE_COOKIE_SECURE,
-          sameSite: env.GITLAB_STATE_COOKIE_SAME_SITE,
+          name: env.STATE_COOKIE_NAME,
+          domain: env.STATE_COOKIE_DOMAIN,
+          maxAge: env.STATE_COOKIE_MAX_AGE,
+          httpOnly: env.STATE_COOKIE_HTTP_ONLY,
+          secure: env.STATE_COOKIE_SECURE,
+          sameSite: env.STATE_COOKIE_SAME_SITE,
+        },
+        github: {
+          clientId: env.GITHUB_CLIENT_ID,
+          clientSecret: env.GITHUB_CLIENT_SECRET,
+        },
+        gitlab: {
+          applicationId: env.GITLAB_APPLICATION_ID,
+          secret: env.GITLAB_SECRET,
         },
       },
     },
@@ -114,8 +122,9 @@ export function loadConfig(): Config {
     },
   };
 
+  let parsed: Config;
   try {
-    return Value.Parse(Config, config);
+    parsed = Value.Parse(Config, config);
   } catch (error) {
     if (error instanceof AssertError) {
       const errors = Array.from(error.Errors())
@@ -125,6 +134,8 @@ export function loadConfig(): Config {
     }
     throw error;
   }
+
+  return parsed;
 }
 
 export function safeLoadConfig():

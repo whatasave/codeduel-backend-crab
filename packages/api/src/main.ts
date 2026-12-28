@@ -5,6 +5,7 @@ import { BunServer, text } from '@glass-cannon/server-bun';
 import { safeLoadConfig } from './config';
 import { setupCors } from './cors';
 import { setupDatabase } from './database';
+import { validateCookies } from './route/auth/config';
 import { RootController } from './route/controller';
 import { setupSignals } from './signal';
 import { setupTypebox } from './typebox';
@@ -22,9 +23,14 @@ if (!config) {
 
 const logger = Logger.create(config.logger);
 
+for (const problem of validateCookies(config.auth)) {
+  logger.warn('config.cookie.unsafe', 'unsafe cookie configuration', { problem });
+}
+
 logger.info('config.loaded', 'configuration loaded', {
   host: config.host,
   port: config.port,
+  baseUrl: config.baseUrl,
   descriptiveErrors: config.descriptiveErrors,
   logLevel: config.logger.level,
   cors: config.cors
@@ -44,6 +50,7 @@ logger.info('config.loaded', 'configuration loaded', {
     userDefaultRole: config.auth.userDefaultRole,
     accessTokenExpiresIn: config.auth.accessToken.expiresIn,
     refreshTokenExpiresIn: config.auth.refreshToken.expiresIn,
+    refreshTokenCleanupInterval: config.auth.refreshToken.cleanupInterval,
   },
 });
 
@@ -63,6 +70,7 @@ process.on('uncaughtException', (error) => {
 const database = setupDatabase(config.database, logger.group({ type: 'database' }));
 
 const controller = new RootController(database, logger, config);
+const stopTokenCleanup = controller.startTokenCleanup();
 
 const appRoutes = routes()
   .apply(setupCors(config.cors))
@@ -87,4 +95,4 @@ const running = await server.listen({ host: config.host, port: config.port });
 
 logger.info('listening', `Server is running on ${running.url}`, { url: running.url });
 
-setupSignals(running, database, logger);
+setupSignals(running, database, logger, stopTokenCleanup);

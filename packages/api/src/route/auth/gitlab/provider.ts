@@ -1,40 +1,61 @@
 import type { Logger } from '@codeduel-backend-crab/logger';
 
-import type { CreateAuthSession, CreateContext } from '@/route/auth/data';
-import type { AuthService } from '@/route/auth/service';
-import type { User } from '@/route/user/data';
-import type { CookieOptions } from '@/utils/cookie';
+import type { CreateUser } from '@/route/user/data';
 
+import type { AuthProvider } from '../provider';
 import type { Config } from './config';
 import type { GitlabAccessToken, GitlabUserData } from './data';
 
-export class GitlabService {
-  private static readonly PROVIDER: string = 'gitlab';
+export class GitlabAuthProvider implements AuthProvider {
+  constructor(private readonly config: Config) {}
 
-  constructor(
-    private readonly authService: AuthService,
-    private readonly config: Config
-  ) {}
+  authorizationUrl(state: string, callbackUri: string): string {
+    const url = new URL('https://gitlab.com/oauth/authorize');
 
-  get stateCookieOptions(): CookieOptions {
-    return this.config.stateCookie;
+    url.search = new URLSearchParams({
+      client_id: this.config.applicationId,
+      redirect_uri: callbackUri,
+      response_type: 'code', // Tells GitLab you want to use the Authorization Code flow
+      state,
+      scope: 'api read_user profile',
+    }).toString();
+
+    return url.toString();
   }
 
-  async create(gitlabUser: GitlabUserData, logger?: Logger): Promise<CreateContext> {
-    logger?.debug('create.start', 'creating gitlab user', { gitlabId: gitlabUser.id });
-    return await this.authService.createForce(
-      { name: GitlabService.PROVIDER, userId: gitlabUser.id },
-      {
+  async createUser(
+    query: Record<string, string>,
+    callbackUri: string,
+    logger?: Logger
+  ): Promise<{ providerId: number; createUser: CreateUser }> {
+    const { code } = query;
+    if (!code) {
+      logger?.warn('createUser.missingParams', 'Missing code in query parameters', {
+        query,
+      });
+      throw new Error('Missing code in query parameters');
+    }
+
+    const token = await this.exchangeCodeForToken(code, callbackUri, logger);
+    const gitlabUser = await this.userData(token.access_token, logger);
+
+    return {
+      providerId: gitlabUser.id,
+      createUser: {
         username: gitlabUser.username,
         name: gitlabUser.name ?? gitlabUser.username,
         avatar: gitlabUser.avatar_url,
       },
-      logger
-    );
+    };
   }
 
-  async exchangeCodeForToken(code: string, logger?: Logger): Promise<GitlabAccessToken> {
+  async exchangeCodeForToken(
+    code: string,
+    callbackUri: string,
+    logger?: Logger
+  ): Promise<GitlabAccessToken> {
     logger?.debug('exchangeCodeForToken.start', 'exchanging code for token');
+
     const response = await fetch('https://gitlab.com/oauth/token', {
       method: 'POST',
       headers: {
@@ -47,20 +68,23 @@ export class GitlabService {
         client_secret: this.config.secret,
         code,
         grant_type: 'authorization_code',
-        redirect_uri: this.config.callbackUri,
+        redirect_uri: callbackUri,
       }),
     });
+
     if (!response.ok) {
       logger?.warn('exchangeCodeForToken.failed', 'GitLab token exchange failed', {
         status: response.status,
       });
     }
+
     const token = (await response.json()) as GitlabAccessToken;
     if (!token.access_token) {
       logger?.warn('exchangeCodeForToken.missingToken', 'GitLab did not return an access token', {
         status: response.status,
       });
     }
+
     return token;
   }
 
@@ -75,43 +99,13 @@ export class GitlabService {
         Authorization: `Bearer ${accessToken}`,
       },
     });
+
     if (!response.ok) {
       logger?.warn('userData.failed', 'cannot fetch user data from GitLab', {
         status: response.status,
       });
     }
+
     return (await response.json()) as GitlabUserData;
-  }
-
-  authorizationUrl(state: string): string {
-    const url = new URL('https://gitlab.com/oauth/authorize');
-
-    url.search = new URLSearchParams({
-      client_id: this.config.applicationId,
-      redirect_uri: this.config.callbackUri,
-      response_type: 'code', // Tells GitLab you want to use the Authorization Code flow
-      state,
-      scope: 'api read_user profile',
-    }).toString();
-
-    return url.toString();
-  }
-
-  async createSession(
-    userId: User['id'],
-    tokenId: CreateAuthSession['tokenId'],
-    ip: CreateAuthSession['ip'],
-    userAgent: CreateAuthSession['userAgent'],
-    logger?: Logger
-  ): Promise<void> {
-    const sessions: CreateAuthSession = {
-      userId,
-      tokenId,
-      ip,
-      userAgent,
-      provider: GitlabService.PROVIDER,
-    };
-
-    await this.authService.createSession(sessions, logger);
   }
 }

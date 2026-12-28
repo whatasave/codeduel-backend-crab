@@ -1,4 +1,14 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  jest,
+  spyOn,
+  test,
+  type Mock,
+} from 'bun:test';
 
 import { Logger } from '@codeduel-backend-crab/logger';
 import { Router } from '@glass-cannon/router';
@@ -28,9 +38,67 @@ describe('Route.Auth.Controller', () => {
     refreshToken: {
       cookie: { name: 'refresh-token' },
     },
+    csrfToken: {
+      secret: 'csrf-secret',
+      headerName: 'X-CSRF-Token',
+      cookie: { name: 'csrf-token' },
+    },
+    providers: {
+      stateCookie: { name: 'state' },
+      github: {
+        clientId: 'github-client-id',
+        clientSecret: 'github-client-secret',
+      },
+      gitlab: {
+        applicationId: 'gitlab-app-id',
+        secret: 'gitlab-secret',
+      },
+    },
   } as Config;
-  const loggedInCookie = LOGGED_IN_COOKIE_NAME;
-  const clearedCookies = `${config.accessToken.cookie.name}=; Max-Age=-1, ${config.refreshToken.cookie.name}=; Max-Age=-1, ${loggedInCookie}=; Max-Age=-1; Path=/`;
+  const clearedCookies = [
+    `${config.accessToken.cookie.name}=; Max-Age=-1`,
+    `${config.refreshToken.cookie.name}=; Max-Age=-1`,
+    `${config.csrfToken.cookie.name}=; Max-Age=-1`,
+    `${LOGGED_IN_COOKIE_NAME}=; Max-Age=-1; Path=/`,
+  ].join(', ');
+  const invalidCsrfBody = { error: 'Invalid or missing CSRF token', code: 'INVALID_CSRF_TOKEN' };
+  const mockAccessToken = 'access-token';
+  const mockRefreshToken = 'refresh-token';
+  const mockJti = 'jti1';
+  const mockSessionId = 1;
+
+  function authRequest(
+    path: string,
+    options: {
+      method?: string;
+      refreshToken?: string;
+      csrfCookie?: string;
+      csrfHeader?: string;
+    } = {}
+  ): Request {
+    const cookies = [`${config.accessToken.cookie.name}=${mockAccessToken}`];
+    if (options.refreshToken !== undefined) {
+      cookies.push(`${config.refreshToken.cookie.name}=${options.refreshToken}`);
+    }
+    if (options.csrfCookie !== undefined) {
+      cookies.push(`${config.csrfToken.cookie.name}=${options.csrfCookie}`);
+    }
+    const headers = new Headers({ cookie: cookies.join('; ') });
+    if (options.csrfHeader !== undefined) {
+      headers.set(config.csrfToken.headerName, options.csrfHeader);
+    }
+    return new Request(`http://localhost${path}`, { method: options.method ?? 'POST', headers });
+  }
+
+  function validRequest(path: string, method = 'POST'): Request {
+    const csrfToken = service.csrfToken(mockSessionId);
+    return authRequest(path, {
+      method,
+      refreshToken: mockRefreshToken,
+      csrfCookie: csrfToken,
+      csrfHeader: csrfToken,
+    });
+  }
 
   beforeAll(() => {
     const repository = {} as AuthRepository;
@@ -40,7 +108,14 @@ describe('Route.Auth.Controller', () => {
     userService = new UserService(userRepository);
     permissionService = new PermissionService(permissionRepository);
     service = new AuthService(repository, permissionService, config);
-    controller = new AuthController(service, userService, permissionService, logger, config);
+    controller = new AuthController(
+      service,
+      userService,
+      permissionService,
+      logger,
+      config,
+      'http://localhost/v1/auth/'
+    );
     router = Router.from(controller.setup());
   });
 
@@ -66,6 +141,7 @@ describe('Route.Auth.Controller', () => {
         sub: 1,
         username: 'username',
         permissions: [],
+        sid: 1,
       });
       spyOn(userService, 'byId').mockResolvedValue({
         id: 1,
@@ -105,6 +181,7 @@ describe('Route.Auth.Controller', () => {
         sub: 1,
         username: 'username',
         permissions: [],
+        sid: 1,
       });
       spyOn(userService, 'byId').mockResolvedValue(undefined);
 
@@ -114,14 +191,47 @@ describe('Route.Auth.Controller', () => {
     });
   });
 
+  describe('GET /:provider/login', () => {
+    test.each([['github'], ['gitlab']])(
+      'should redirect and derive state cookie path for %s',
+      async (provider) => {
+        const encodedState = 'encoded-state';
+        const expectedCallbackUri = `http://localhost/v1/auth/${provider}/callback`;
+        const expectedCallbackPath = `/v1/auth/${provider}/callback`;
+        const spyEncodeState = spyOn(service, 'encodeState').mockReturnValue(encodedState);
+
+        const response = await router.handle(
+          new Request(`http://localhost/${provider}/login?redirect=https://example.com`)
+        );
+
+        expect(spyEncodeState).toHaveBeenCalledWith({
+          csrfToken: expect.any(String) as string,
+          redirect: 'https://example.com',
+        });
+        expect(response.status).toEqual(307);
+        expect(response.headers.get('set-cookie')).toEqual(
+          `${config.providers.stateCookie.name}=${encodedState}; Path=${expectedCallbackPath}`
+        );
+
+        const location = new URL(response.headers.get('location') ?? '');
+        expect(location.searchParams.get('state')).toEqual(encodedState);
+        expect(location.searchParams.get('redirect_uri')).toEqual(expectedCallbackUri);
+      }
+    );
+    test.each([
+      ['the referer', { referer: 'http://frontend.test/login' }, 'http://frontend.test/login'],
+      ['the root', undefined, '/'],
+    ])('should redirect back to %s without a redirect query', async (_, headers, redirect) => {
+      const spyEncodeState = spyOn(service, 'encodeState').mockReturnValue('encoded-state');
+
+      await router.handle(new Request('http://localhost/github/login', { headers }));
+
+      expect(spyEncodeState).toHaveBeenCalledWith(expect.objectContaining({ redirect }));
+    });
+  });
+
   describe('/refresh', () => {
     const mockDate = new Date('2023-10-01T12:00:00Z').toISOString();
-    const mockAccessToken = 'access-token';
-    const mockRefreshToken = 'refresh-token';
-    const mockHeaders = {
-      cookie: `${config.accessToken.cookie.name}=${mockAccessToken}; ${config.refreshToken.cookie.name}=${mockRefreshToken}`,
-    };
-    const mockJti1 = 'jti1';
     const mockUser: User = {
       id: 1,
       username: 'username',
@@ -131,7 +241,7 @@ describe('Route.Auth.Controller', () => {
     const mockAuthSession: AuthSession = {
       id: 1,
       userId: mockUser.id,
-      tokenId: mockJti1,
+      tokenId: mockJti,
       provider: 'github',
       createdAt: mockDate,
       updatedAt: mockDate,
@@ -140,105 +250,227 @@ describe('Route.Auth.Controller', () => {
       iss: 'codeduel.it',
       aud: 'codeduel.it',
       exp: 1234567890,
-      jti: mockJti1,
+      jti: mockJti,
+      sid: mockAuthSession.id,
       sub: mockUser.id,
     };
 
-    let spyVerifyRefreshToken: ReturnType<typeof spyOn>;
-    let spySessionByTokenId: ReturnType<typeof spyOn>;
-    let spyUserById: ReturnType<typeof spyOn>;
-    let spyAccessToken: ReturnType<typeof spyOn>;
-    let spyRefreshToken: ReturnType<typeof spyOn>;
-    let spyUpdateSession: ReturnType<typeof spyOn>;
-    let spyByUserId: ReturnType<typeof spyOn>;
+    let spyVerifyRefreshToken: Mock<AuthService['verifyRefreshToken']>;
+    let spyRotateRefreshToken: Mock<AuthService['rotateRefreshToken']>;
+    let spyUserById: Mock<UserService['byId']>;
+    let spyAccessToken: Mock<AuthService['accessToken']>;
+    let spyRefreshToken: Mock<AuthService['refreshToken']>;
+    let spyByUserId: Mock<PermissionService['byUserId']>;
 
     beforeEach(() => {
       spyVerifyRefreshToken = spyOn(service, 'verifyRefreshToken').mockResolvedValue(
         mockJwtRefreshToken
       );
-      spySessionByTokenId = spyOn(service, 'sessionByTokenId').mockResolvedValue(mockAuthSession);
+      spyRotateRefreshToken = spyOn(service, 'rotateRefreshToken').mockResolvedValue({
+        status: 'rotated',
+        session: mockAuthSession,
+      });
       spyUserById = spyOn(userService, 'byId').mockResolvedValue(mockUser);
       spyAccessToken = spyOn(service, 'accessToken').mockResolvedValue(mockAccessToken);
       spyRefreshToken = spyOn(service, 'refreshToken').mockResolvedValue(mockRefreshToken);
-      spyUpdateSession = spyOn(service, 'updateSession').mockResolvedValue();
       spyByUserId = spyOn(permissionService, 'byUserId').mockResolvedValue([]);
     });
 
-    test.each(['GET', 'POST'])('%s should refresh access and refresh token', async (method) => {
+    test.each(['GET', 'POST'])(
+      '%s should refresh access, refresh and csrf token',
+      async (method) => {
+        const response = await router.handle(validRequest('/refresh', method));
+
+        expect(spyVerifyRefreshToken).toHaveBeenCalledWith(mockRefreshToken, expect.any(Object));
+        expect(spyVerifyRefreshToken).toHaveBeenCalledTimes(1);
+
+        expect(spyRotateRefreshToken).toHaveBeenCalledWith(
+          mockJwtRefreshToken,
+          expect.any(String),
+          expect.any(Number),
+          expect.any(Object)
+        );
+        expect(spyRotateRefreshToken).toHaveBeenCalledTimes(1);
+
+        expect(spyUserById).toHaveBeenCalledWith(mockJwtRefreshToken.sub, expect.any(Object));
+        expect(spyUserById).toHaveBeenCalledTimes(1);
+
+        expect(spyByUserId).toHaveBeenCalledWith(mockUser.id, expect.any(Object));
+        expect(spyByUserId).toHaveBeenCalledTimes(1);
+
+        const newJti = spyRotateRefreshToken.mock.calls[0]?.[1] ?? '';
+        expect(newJti).not.toEqual(mockJti);
+
+        expect(spyAccessToken).toHaveBeenCalledWith(
+          mockUser,
+          [],
+          mockAuthSession.id,
+          expect.any(Number),
+          expect.any(Object)
+        );
+        expect(spyAccessToken).toHaveBeenCalledTimes(1);
+        expect(spyRefreshToken).toHaveBeenCalledWith(
+          mockUser,
+          mockAuthSession.id,
+          newJti,
+          expect.any(Number),
+          expect.any(Object)
+        );
+        expect(spyRefreshToken).toHaveBeenCalledTimes(1);
+
+        expect(response.status).toEqual(204);
+        expect(response.headers.get('set-cookie')).toEqual(
+          `${config.accessToken.cookie.name}=${mockAccessToken}, ${config.refreshToken.cookie.name}=${mockRefreshToken}, ${config.csrfToken.cookie.name}=${service.csrfToken(mockAuthSession.id)}, ${LOGGED_IN_COOKIE_NAME}=true; Path=/`
+        );
+      }
+    );
+
+    test('should revoke the session and logout when the refresh token is reused', async () => {
+      spyRotateRefreshToken.mockResolvedValue({
+        status: 'reused',
+        sessionId: mockAuthSession.id,
+        userId: mockUser.id,
+      });
+
+      const response = await router.handle(validRequest('/refresh'));
+
+      expect(spyRotateRefreshToken).toHaveBeenCalledTimes(1);
+      expect(response.status).toEqual(401);
+      expect(response.headers.get('set-cookie')).toEqual(clearedCookies);
+    });
+
+    test('should logout when the refresh token has no session', async () => {
+      spyRotateRefreshToken.mockResolvedValue({ status: 'invalid' });
+
+      const response = await router.handle(validRequest('/refresh'));
+
+      expect(spyRotateRefreshToken).toHaveBeenCalledTimes(1);
+      expect(response.status).toEqual(401);
+      expect(response.headers.get('set-cookie')).toEqual(clearedCookies);
+    });
+
+    test('should reject without csrf header before checking the refresh token', async () => {
       const response = await router.handle(
-        new Request('http://localhost/refresh', {
-          method,
-          headers: new Headers(mockHeaders),
+        authRequest('/refresh', { csrfCookie: service.csrfToken(mockSessionId) })
+      );
+
+      expect(response.status).toEqual(403);
+      expect(await response.json()).toEqual(invalidCsrfBody);
+      expect(response.headers.get('set-cookie')).toBeNull();
+      expect(spyVerifyRefreshToken).not.toHaveBeenCalled();
+    });
+
+    test('should reject a cross-site GET without csrf header', async () => {
+      const response = await router.handle(
+        authRequest('/refresh', {
+          method: 'GET',
+          refreshToken: mockRefreshToken,
+          csrfCookie: service.csrfToken(mockSessionId),
         })
       );
 
-      expect(spyVerifyRefreshToken).toHaveBeenCalledWith(mockRefreshToken, expect.any(Object));
+      expect(response.status).toEqual(403);
+      expect(await response.json()).toEqual(invalidCsrfBody);
+      expect(response.headers.get('set-cookie')).toBeNull();
+      expect(spyRotateRefreshToken).not.toHaveBeenCalled();
+    });
+
+    test('should reject without csrf header', async () => {
+      const response = await router.handle(
+        authRequest('/refresh', {
+          refreshToken: mockRefreshToken,
+          csrfCookie: service.csrfToken(mockSessionId),
+        })
+      );
+
+      expect(response.status).toEqual(403);
+      expect(response.headers.get('set-cookie')).toBeNull();
+      expect(spyVerifyRefreshToken).not.toHaveBeenCalled();
+      expect(spyRotateRefreshToken).not.toHaveBeenCalled();
+    });
+
+    test('should reject without csrf cookie, leaving cookies untouched', async () => {
+      const response = await router.handle(
+        authRequest('/refresh', {
+          refreshToken: mockRefreshToken,
+          csrfHeader: service.csrfToken(mockSessionId),
+        })
+      );
+
+      expect(response.status).toEqual(403);
+      expect(await response.json()).toEqual(invalidCsrfBody);
+      expect(response.headers.get('set-cookie')).toBeNull();
+      expect(spyVerifyRefreshToken).not.toHaveBeenCalled();
+      expect(spyRotateRefreshToken).not.toHaveBeenCalled();
+    });
+
+    test('should reject when csrf header and cookie do not match', async () => {
+      const response = await router.handle(
+        authRequest('/refresh', {
+          refreshToken: mockRefreshToken,
+          csrfCookie: service.csrfToken(mockSessionId),
+          csrfHeader: 'other-token',
+        })
+      );
+
+      expect(response.status).toEqual(403);
+      expect(spyVerifyRefreshToken).not.toHaveBeenCalled();
+    });
+
+    test('should reject a csrf token bound to another session', async () => {
+      const foreignToken = service.csrfToken(999);
+      const response = await router.handle(
+        authRequest('/refresh', {
+          refreshToken: mockRefreshToken,
+          csrfCookie: foreignToken,
+          csrfHeader: foreignToken,
+        })
+      );
+
+      expect(response.status).toEqual(403);
+      expect(response.headers.get('set-cookie')).toBeNull();
       expect(spyVerifyRefreshToken).toHaveBeenCalledTimes(1);
-
-      expect(spySessionByTokenId).toHaveBeenCalledWith(mockJwtRefreshToken.jti);
-      expect(spySessionByTokenId).toHaveBeenCalledTimes(1);
-
-      expect(spyUserById).toHaveBeenCalledWith(mockJwtRefreshToken.sub, expect.any(Object));
-      expect(spyUserById).toHaveBeenCalledTimes(1);
-
-      expect(spyAccessToken).toHaveBeenCalledWith(
-        mockUser,
-        [],
-        expect.any(Number),
-        expect.any(Object)
-      );
-      expect(spyAccessToken).toHaveBeenCalledTimes(1);
-
-      expect(spyRefreshToken).toHaveBeenCalledWith(
-        mockUser,
-        expect.any(String),
-        expect.any(Number),
-        expect.any(Object)
-      );
-      expect(spyRefreshToken).toHaveBeenCalledTimes(1);
-
-      expect(spyUpdateSession).toHaveBeenCalledWith(
-        mockAuthSession.id,
-        expect.any(String),
-        expect.any(Object)
-      );
-      expect(spyUpdateSession).toHaveBeenCalledTimes(1);
-
-      expect(spyByUserId).toHaveBeenCalledWith(mockUser.id, expect.any(Object));
-      expect(spyByUserId).toHaveBeenCalledTimes(1);
-
-      expect(response.status).toEqual(204);
-      expect(response.headers.get('set-cookie')).toEqual(
-        `${config.accessToken.cookie.name}=${mockAccessToken}, ${config.refreshToken.cookie.name}=${mockRefreshToken}, ${loggedInCookie}=true; Path=/`
-      );
+      expect(spyRotateRefreshToken).not.toHaveBeenCalled();
     });
 
     test('should logout user due to a missing refresh token', async () => {
+      const csrfToken = service.csrfToken(mockSessionId);
       const response = await router.handle(
-        new Request('http://localhost/refresh', {
-          method: 'GET',
-          headers: new Headers({}),
-        })
+        authRequest('/refresh', { csrfCookie: csrfToken, csrfHeader: csrfToken })
       );
 
+      expect(spyVerifyRefreshToken).not.toHaveBeenCalled();
       expect(response.status).toEqual(401);
-
       expect(response.headers.get('set-cookie')).toEqual(clearedCookies);
     });
 
     test('should logout user due to an invalid refresh token', async () => {
-      spyOn(service, 'verifyRefreshToken').mockRejectedValue(new Error('invalid token'));
+      spyOn(service, 'verifyRefreshToken').mockRejectedValue(new Error('invalid signature'));
 
-      const response = await router.handle(
-        new Request('http://localhost/refresh', {
-          method: 'GET',
-          headers: new Headers(mockHeaders),
-        })
-      );
+      const response = await router.handle(validRequest('/refresh'));
+
+      expect(spyRotateRefreshToken).not.toHaveBeenCalled();
+      expect(spyAccessToken).not.toHaveBeenCalled();
 
       expect(response.status).toEqual(401);
-      expect(spyUpdateSession).not.toHaveBeenCalled();
       expect(response.headers.get('set-cookie')).toEqual(clearedCookies);
+    });
+
+    test('should allow retrying the same token if signing fails', async () => {
+      spyRefreshToken.mockRejectedValueOnce(new Error('signing failed'));
+
+      const result = await Promise.resolve(router.handle(validRequest('/refresh'))).catch(
+        (error: unknown) => error
+      );
+      expect(result).toEqual(new Error('signing failed'));
+      expect(spyRotateRefreshToken).not.toHaveBeenCalled();
+
+      const response = await router.handle(validRequest('/refresh'));
+      expect(spyRotateRefreshToken).toHaveBeenCalledTimes(1);
+      expect(response.status).toEqual(204);
+      expect(response.headers.get('set-cookie')).toEqual(
+        `${config.accessToken.cookie.name}=${mockAccessToken}, ${config.refreshToken.cookie.name}=${mockRefreshToken}, ${config.csrfToken.cookie.name}=${service.csrfToken(mockAuthSession.id)}, ${LOGGED_IN_COOKIE_NAME}=true; Path=/`
+      );
     });
   });
 
@@ -247,63 +479,102 @@ describe('Route.Auth.Controller', () => {
       iss: 'codeduel.it',
       aud: 'codeduel.it',
       exp: 1234567890,
-      jti: 'refresh-token-id',
+      jti: mockJti,
+      sid: 1,
       sub: 1,
     };
 
-    let spyVerifyRefreshToken: ReturnType<typeof spyOn>;
-    let spyDeleteSessionTokenId: ReturnType<typeof spyOn>;
+    let spyVerifyRefreshToken: Mock<AuthService['verifyRefreshToken']>;
+    let spyDeleteSession: Mock<AuthService['deleteSession']>;
 
     beforeEach(() => {
       spyVerifyRefreshToken = spyOn(service, 'verifyRefreshToken').mockResolvedValue(
         mockJwtRefreshToken
       );
-      spyDeleteSessionTokenId = spyOn(service, 'deleteSessionTokenId').mockResolvedValue();
+      spyDeleteSession = spyOn(service, 'deleteSession').mockResolvedValue();
     });
 
-    test.each(['GET', 'POST'])('%s should log the user out', async (method) => {
-      const mockAccessToken = 'access-token';
-      const mockRefreshToken = 'refresh-token';
-      const mockHeaders = {
-        cookie: `${config.accessToken.cookie.name}=${mockAccessToken}; ${config.refreshToken.cookie.name}=${mockRefreshToken}`,
-      };
-      const response = await router.handle(
-        new Request('http://localhost/logout', {
-          method,
-          headers: new Headers(mockHeaders),
-        })
-      );
+    test.each(['GET', 'POST'])(
+      '%s should log the user out and remove the session',
+      async (method) => {
+        const response = await router.handle(validRequest('/logout', method));
 
+        expect(spyVerifyRefreshToken).toHaveBeenCalledWith(mockRefreshToken, expect.any(Object));
+        expect(spyVerifyRefreshToken).toHaveBeenCalledTimes(1);
+
+        expect(spyDeleteSession).toHaveBeenCalledWith(mockJwtRefreshToken.sid, expect.any(Object));
+        expect(spyDeleteSession).toHaveBeenCalledTimes(1);
+
+        expect(response.status).toEqual(204);
+        expect(response.headers.get('set-cookie')).toEqual(clearedCookies);
+      }
+    );
+
+    test('should clear cookies when the refresh token is invalid', async () => {
+      spyOn(service, 'verifyRefreshToken').mockRejectedValue(new Error('jwt expired'));
+
+      const response = await router.handle(validRequest('/logout'));
+
+      expect(spyDeleteSession).not.toHaveBeenCalled();
       expect(response.status).toEqual(204);
       expect(response.headers.get('set-cookie')).toEqual(clearedCookies);
     });
 
-    test('should remove the refresh token from session', async () => {
-      const mockAccessToken = 'access-token';
-      const mockRefreshToken = 'refresh-token';
-      const mockHeaders = {
-        cookie: `${config.accessToken.cookie.name}=${mockAccessToken}; ${config.refreshToken.cookie.name}=${mockRefreshToken}`,
-      };
-
+    test('should reject without csrf cookie, leaving cookies and session untouched', async () => {
       const response = await router.handle(
-        new Request('http://localhost/logout', {
-          method: 'POST',
-          headers: new Headers(mockHeaders),
+        authRequest('/logout', { refreshToken: mockRefreshToken })
+      );
+
+      expect(response.status).toEqual(403);
+      expect(await response.json()).toEqual(invalidCsrfBody);
+      expect(response.headers.get('set-cookie')).toBeNull();
+      expect(spyVerifyRefreshToken).not.toHaveBeenCalled();
+      expect(spyDeleteSession).not.toHaveBeenCalled();
+    });
+
+    test('should reject a cross-site GET without csrf header', async () => {
+      const response = await router.handle(
+        authRequest('/logout', {
+          method: 'GET',
+          refreshToken: mockRefreshToken,
+          csrfCookie: service.csrfToken(mockSessionId),
         })
       );
 
-      expect(spyVerifyRefreshToken).toHaveBeenCalledWith(mockRefreshToken, expect.any(Object));
-      expect(spyVerifyRefreshToken).toHaveBeenCalledTimes(1);
+      expect(response.status).toEqual(403);
+      expect(await response.json()).toEqual(invalidCsrfBody);
+      expect(response.headers.get('set-cookie')).toBeNull();
+      expect(spyDeleteSession).not.toHaveBeenCalled();
+    });
 
-      expect(spyDeleteSessionTokenId).toHaveBeenCalledWith(
-        mockJwtRefreshToken.jti,
-        expect.any(Object)
+    test('should reject a cross-site logout without csrf header', async () => {
+      const response = await router.handle(
+        authRequest('/logout', {
+          refreshToken: mockRefreshToken,
+          csrfCookie: service.csrfToken(mockSessionId),
+        })
       );
-      expect(spyDeleteSessionTokenId).toHaveBeenCalledTimes(1);
 
-      expect(response.status).toEqual(204);
+      expect(response.status).toEqual(403);
+      expect(await response.json()).toEqual(invalidCsrfBody);
+      expect(response.headers.get('set-cookie')).toBeNull();
+      expect(spyVerifyRefreshToken).not.toHaveBeenCalled();
+      expect(spyDeleteSession).not.toHaveBeenCalled();
+    });
 
-      expect(response.headers.get('set-cookie')).toEqual(clearedCookies);
+    test('should reject a csrf token bound to another session', async () => {
+      const foreignToken = service.csrfToken(999);
+      const response = await router.handle(
+        authRequest('/logout', {
+          refreshToken: mockRefreshToken,
+          csrfCookie: foreignToken,
+          csrfHeader: foreignToken,
+        })
+      );
+
+      expect(response.status).toEqual(403);
+      expect(response.headers.get('set-cookie')).toBeNull();
+      expect(spyDeleteSession).not.toHaveBeenCalled();
     });
   });
 });

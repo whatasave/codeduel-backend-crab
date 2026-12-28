@@ -64,6 +64,20 @@ export class AuthMiddleware {
     });
   }
 
+  requireInternalAuth(): MiddlewareWrapper<unknown, { logger: Logger }> {
+    return middleware<unknown, { logger: Logger }>(async (next, context) => {
+      if (!this.service.verifyServiceToken(context.request.headers)) {
+        context.logger.warn('internalAuth.unauthorized', 'invalid or missing service token');
+        return json({
+          status: 401,
+          body: { error: 'Invalid or missing service token', code: 'INVALID_SERVICE_TOKEN' },
+        });
+      }
+
+      return await next(context);
+    });
+  }
+
   private async authenticate(context: RouteContext & { logger: Logger }): Promise<AuthResult> {
     const { logger, request } = context;
     const cookies = parseCookies(request.headers.get('cookie'));

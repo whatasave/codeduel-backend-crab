@@ -88,11 +88,16 @@ export class RootController {
       this.authService,
       this.userService,
       this.permissionService,
+      this.authMiddleware,
       authLogger,
       config.auth,
       `${config.baseUrl}v1/auth/`
     );
-    this.gameController = new GameController(this.gameService, logger.group({ type: 'game' }));
+    this.gameController = new GameController(
+      this.gameService,
+      this.authMiddleware,
+      logger.group({ type: 'game' })
+    );
   }
 
   startTokenCleanup(): () => void {

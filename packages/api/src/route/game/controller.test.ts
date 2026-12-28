@@ -3,6 +3,13 @@ import { describe, test, jest, expect, afterEach, spyOn, beforeAll } from 'bun:t
 import { Logger } from '@codeduel-backend-crab/logger';
 import { Router } from '@glass-cannon/router';
 
+import type { Config as AuthConfig } from '@/route/auth/config';
+import { AuthMiddleware } from '@/route/auth/middleware';
+import type { AuthRepository } from '@/route/auth/repository';
+import { AuthService } from '@/route/auth/service';
+import type { PermissionRepository } from '@/route/permission/repository';
+import { PermissionService } from '@/route/permission/service';
+
 import { GameController } from './controller';
 import type { CreateGame, Game, GameOfUser, GameWithUserData, UpdateGameUser } from './data';
 import type { GameRepository } from './repository';
@@ -12,6 +19,19 @@ describe('Route.Game.Controller', () => {
   let service: GameService;
   let controller: GameController;
   let router: Router;
+  const authConfig = {
+    accessToken: { cookie: { name: 'access-token' } },
+    refreshToken: { cookie: { name: 'refresh-token' } },
+    csrfToken: {
+      secret: 'csrf-secret',
+      headerName: 'X-CSRF-Token',
+      cookie: { name: 'csrf-token' },
+    },
+    serviceAuth: {
+      headerName: 'x-token',
+      token: 'service-secret',
+    },
+  } as AuthConfig;
 
   const mockGame: Game = {
     id: 1,
@@ -69,9 +89,15 @@ describe('Route.Game.Controller', () => {
   };
 
   beforeAll(async () => {
+    const authService = new AuthService(
+      {} as AuthRepository,
+      new PermissionService({} as PermissionRepository),
+      authConfig
+    );
     service = new GameService({} as GameRepository);
     controller = new GameController(
       service,
+      new AuthMiddleware(authService),
       Logger.create({ level: 'silent', serviceName: 'test' })
     );
     router = Router.from(controller.setup());
@@ -121,7 +147,10 @@ describe('Route.Game.Controller', () => {
       const result = await router.handle(
         new Request('http://localhost/', {
           method: 'POST',
-          headers: new Headers({ 'Content-Type': 'application/json' }),
+          headers: new Headers({
+            'Content-Type': 'application/json',
+            'x-token': authConfig.serviceAuth.token,
+          }),
           body: JSON.stringify(createGame),
         })
       );
@@ -130,6 +159,21 @@ describe('Route.Game.Controller', () => {
       expect(spyCreate).toHaveBeenCalledWith(createGame, expect.any(Object));
       expect(result.status).toBe(201);
       expect(await result.json()).toEqual(mockGameWithUsers);
+    });
+
+    test('should return 401 without valid service token', async () => {
+      const spyCreate = spyOn(service, 'create');
+
+      const result = await router.handle(
+        new Request('http://localhost/', {
+          method: 'POST',
+          headers: new Headers({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(createGame),
+        })
+      );
+
+      expect(result.status).toBe(401);
+      expect(spyCreate).not.toHaveBeenCalled();
     });
   });
 
@@ -148,7 +192,10 @@ describe('Route.Game.Controller', () => {
       const result = await router.handle(
         new Request('http://localhost/submit', {
           method: 'POST',
-          headers: new Headers({ 'Content-Type': 'application/json' }),
+          headers: new Headers({
+            'Content-Type': 'application/json',
+            'x-token': authConfig.serviceAuth.token,
+          }),
           body: JSON.stringify(updateGameUser),
         })
       );
@@ -158,18 +205,47 @@ describe('Route.Game.Controller', () => {
       expect(result.status).toBe(204);
       expect(result.body).toBeNull();
     });
+
+    test('should return 401 without valid service token', async () => {
+      const spyUpdateSubmission = spyOn(service, 'updateSubmission');
+
+      const result = await router.handle(
+        new Request('http://localhost/submit', {
+          method: 'POST',
+          headers: new Headers({ 'Content-Type': 'application/json', 'x-token': 'invalid' }),
+          body: JSON.stringify(updateGameUser),
+        })
+      );
+
+      expect(result.status).toBe(401);
+      expect(spyUpdateSubmission).not.toHaveBeenCalled();
+    });
   });
 
   describe('endGame', () => {
     test('should return 204 if game ended', async () => {
       const spyEndGame = spyOn(service, 'endGame').mockResolvedValue();
 
-      const result = await router.handle(new Request('http://localhost/1/end', { method: 'POST' }));
+      const result = await router.handle(
+        new Request('http://localhost/1/end', {
+          method: 'POST',
+          headers: new Headers({ 'x-token': authConfig.serviceAuth.token }),
+        })
+      );
 
       expect(spyEndGame).toHaveBeenCalledTimes(1);
       expect(spyEndGame).toHaveBeenCalledWith(1, expect.any(Object));
       expect(result.status).toBe(204);
       expect(result.body).toBeNull();
+    });
+
+    test('should return 401 without valid service token', async () => {
+      const spyEndGame = spyOn(service, 'endGame');
+
+      const result = await router.handle(new Request('http://localhost/1/end', { method: 'POST' }));
+
+      expect(result.status).toBe(401);
+      expect(spyEndGame).not.toHaveBeenCalled();
     });
   });
 

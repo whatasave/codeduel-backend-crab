@@ -4,6 +4,7 @@ import { validated } from '@glass-cannon/typebox';
 import { Type } from '@sinclair/typebox';
 
 import { loggerDecorator } from '@/middleware/logger';
+import type { AuthMiddleware } from '@/route/auth/middleware';
 import { User } from '@/route/user/data';
 
 import { CreateGame, Game, GameOfUser, GameWithUserData, ShareCode, UpdateGameUser } from './data';
@@ -12,15 +13,16 @@ import type { GameService } from './service';
 export class GameController {
   constructor(
     private readonly gameService: GameService,
+    private readonly authMiddleware: AuthMiddleware,
     private readonly logger: Logger
   ) {}
 
   setup(): NodeBuilder {
     return routes({ middleware: loggerDecorator(this.logger) })
       .use(this.byId)
-      .use(this.create)
-      .use(this.submit)
-      .use(this.endGame)
+      .use(this.create())
+      .use(this.submit())
+      .use(this.endGame())
       .use(this.shareCode)
       .use(this.byUserId);
   }
@@ -47,61 +49,70 @@ export class GameController {
     })
   );
 
-  create = route<{ logger: Logger }>(
-    validated({
-      method: 'POST',
-      path: '/',
-      schema: {
-        body: CreateGame,
-        response: {
-          201: GameWithUserData,
+  create(): NodeBuilder<{ logger: Logger }> {
+    return route<{ logger: Logger }>(
+      validated({
+        method: 'POST',
+        path: '/',
+        middleware: this.authMiddleware.requireInternalAuth(),
+        schema: {
+          body: CreateGame,
+          response: {
+            201: GameWithUserData,
+          },
         },
-      },
-      handler: async ({ body, logger }) => {
-        const game = await this.gameService.create(body, logger);
+        handler: async ({ body, logger }) => {
+          const game = await this.gameService.create(body, logger);
 
-        return { status: 201, body: game };
-      },
-    })
-  );
-
-  submit = route<{ logger: Logger }>(
-    validated({
-      method: 'POST',
-      path: '/submit',
-      schema: {
-        body: UpdateGameUser,
-        response: {
-          204: Type.Undefined(),
+          return { status: 201, body: game };
         },
-      },
-      handler: async ({ body, logger }) => {
-        await this.gameService.updateSubmission(body, logger);
+      })
+    );
+  }
 
-        return { status: 204 };
-      },
-    })
-  );
-
-  endGame = route<{ logger: Logger }>(
-    validated({
-      method: 'POST',
-      path: '/:id/end',
-      schema: {
-        params: {
-          id: User.properties.id,
+  submit(): NodeBuilder<{ logger: Logger }> {
+    return route<{ logger: Logger }>(
+      validated({
+        method: 'POST',
+        path: '/submit',
+        middleware: this.authMiddleware.requireInternalAuth(),
+        schema: {
+          body: UpdateGameUser,
+          response: {
+            204: Type.Undefined(),
+          },
         },
-        response: {
-          204: Type.Undefined(),
-        },
-      },
-      handler: async ({ params, logger }) => {
-        await this.gameService.endGame(params.id, logger);
+        handler: async ({ body, logger }) => {
+          await this.gameService.updateSubmission(body, logger);
 
-        return { status: 204 };
-      },
-    })
-  );
+          return { status: 204 };
+        },
+      })
+    );
+  }
+
+  endGame(): NodeBuilder<{ logger: Logger }> {
+    return route<{ logger: Logger }>(
+      validated({
+        method: 'POST',
+        path: '/:id/end',
+        middleware: this.authMiddleware.requireInternalAuth(),
+        schema: {
+          params: {
+            id: User.properties.id,
+          },
+          response: {
+            204: Type.Undefined(),
+          },
+        },
+        handler: async ({ params, logger }) => {
+          await this.gameService.endGame(params.id, logger);
+
+          return { status: 204 };
+        },
+      })
+    );
+  }
 
   shareCode = route<{ logger: Logger }>(
     validated({

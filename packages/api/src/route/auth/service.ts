@@ -49,6 +49,16 @@ export class AuthService {
     return this.config.csrfToken.headerName;
   }
 
+  get serviceAuthHeaderName(): string {
+    return this.config.serviceAuth.headerName;
+  }
+
+  verifyServiceToken(headers: Headers): boolean {
+    const headerToken = headers.get(this.serviceAuthHeaderName);
+    if (!headerToken) return false;
+    return safeEqual(headerToken, this.config.serviceAuth.token);
+  }
+
   csrfToken(sessionId: AuthSession['id']): string {
     return createHmac('sha256', this.config.csrfToken.secret)
       .update(String(sessionId))

@@ -13,9 +13,15 @@ import { createCookie, parseCookies } from '@/utils/cookie';
 import { getIp } from '@/utils/ip';
 
 import type { Config } from './config';
-import type { JwtRefreshToken } from './data';
+import {
+  ValidatedUser,
+  ValidateTokenRequest,
+  type JwtAccessToken,
+  type JwtRefreshToken,
+} from './data';
 import { GithubAuthProvider } from './github/provider';
 import { GitlabAuthProvider } from './gitlab/provider';
+import type { AuthMiddleware } from './middleware';
 import type { AuthProvider } from './provider';
 import type { AuthService } from './service';
 
@@ -27,6 +33,7 @@ export class AuthController {
     private readonly service: AuthService,
     private readonly userService: UserService,
     private readonly permissionService: PermissionService,
+    private readonly authMiddleware: AuthMiddleware,
     private readonly logger: Logger,
     private readonly config: Config,
     private readonly baseUrl: `${string}/`
@@ -47,7 +54,8 @@ export class AuthController {
       .use(this.login())
       .use(this.callback())
       .use(this.refresh)
-      .use(this.logout);
+      .use(this.logout)
+      .use(this.validateToken());
   }
 
   login(): NodeBuilder<{ logger: Logger }> {
@@ -348,6 +356,42 @@ export class AuthController {
       },
     })
   );
+
+  validateToken(): NodeBuilder<{ logger: Logger }> {
+    return route<{ logger: Logger }>(
+      validated({
+        method: 'POST',
+        path: '/validate_token',
+        middleware: this.authMiddleware.requireInternalAuth(),
+        schema: {
+          body: ValidateTokenRequest,
+          response: {
+            200: ValidatedUser,
+            401: InvalidTokenResponse,
+          },
+        },
+        handler: async ({ body, logger }) => {
+          let payload: JwtAccessToken;
+          try {
+            payload = await this.service.verifyAccessToken(body.token, logger);
+          } catch {
+            return invalidToken();
+          }
+
+          const user = await this.userService.byId(payload.sub, logger);
+          if (!user) {
+            logger.warn('validateToken.userNotFound', 'user not found for valid token', {
+              userId: payload.sub,
+            });
+            return invalidToken();
+          }
+
+          const { id, username, name, avatar, backgroundImage } = user;
+          return { status: 200, body: { id, username, name, avatar, backgroundImage } };
+        },
+      })
+    );
+  }
 }
 
 const InvalidCsrfResponse = Type.Object({
@@ -359,6 +403,18 @@ function invalidCsrf(): Response<403, Static<typeof InvalidCsrfResponse>> {
   return {
     status: 403,
     body: { error: 'Invalid or missing CSRF token', code: 'INVALID_CSRF_TOKEN' },
+  };
+}
+
+const InvalidTokenResponse = Type.Object({
+  error: Type.String(),
+  code: Type.Union([Type.Literal('INVALID_TOKEN'), Type.Literal('INVALID_SERVICE_TOKEN')]),
+});
+
+function invalidToken(): Response<401, Static<typeof InvalidTokenResponse>> {
+  return {
+    status: 401,
+    body: { error: 'Invalid token', code: 'INVALID_TOKEN' },
   };
 }
 

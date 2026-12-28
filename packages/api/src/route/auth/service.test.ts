@@ -28,6 +28,10 @@ describe('Route.Auth.Service', () => {
       headerName: 'X-CSRF-Token',
       cookie: { name: 'csrf-token', path: '/', httpOnly: true },
     },
+    serviceAuth: {
+      headerName: 'x-token',
+      token: 'service-secret',
+    },
     userDefaultRole: 'user',
   } as Config;
 
@@ -411,6 +415,20 @@ describe('Route.Auth.Service', () => {
         sessionId: 1,
       });
       expect(csrfCookie).toEqual(`csrf-token=${service.csrfToken(1)}; Path=/`);
+    });
+  });
+
+  describe('service token', () => {
+    test('should accept a matching service header token', () => {
+      const headers = new Headers({ 'x-token': 'service-secret' });
+      expect(service.verifyServiceToken(headers)).toBeTrue();
+    });
+
+    test('should reject missing or mismatching service header tokens', () => {
+      expect(service.verifyServiceToken(new Headers())).toBeFalse();
+      expect(service.verifyServiceToken(new Headers({ 'x-token': '' }))).toBeFalse();
+      expect(service.verifyServiceToken(new Headers({ 'x-token': 'wrong' }))).toBeFalse();
+      expect(service.verifyServiceToken(new Headers({ 'x-token': 'service-secrex' }))).toBeFalse();
     });
   });
 });

@@ -77,6 +77,32 @@ describe('Route.Challenge.Repository', () => {
       });
     });
 
+    test('should return test cases ordered by id', async () => {
+      const user = await users.create({ username: 'test' });
+      const challenge = await repository.create({
+        ownerId: user.id,
+        title: 'Test Challenge',
+        description: 'This is a test challenge',
+        content: 'print("Hello, World!")',
+      });
+      await db
+        .insertInto('test_case')
+        .values([
+          { id: 104, challenge_id: challenge.id, input: 'hid-2', output: 'out-h2', hidden: true },
+          { id: 103, challenge_id: challenge.id, input: 'vis-2', output: 'out-2', hidden: false },
+          { id: 102, challenge_id: challenge.id, input: 'hid-1', output: 'out-h1', hidden: true },
+          { id: 101, challenge_id: challenge.id, input: 'vis-1', output: 'out-1', hidden: false },
+        ])
+        .execute();
+
+      const found = await repository.byId(challenge.id);
+
+      expect(found?.testCases).toEqual([
+        { input: 'vis-1', output: 'out-1' },
+        { input: 'vis-2', output: 'out-2' },
+      ]);
+    });
+
     test('should return undefined if challenge not found', async () => {
       const user = await users.create({
         username: 'test',
@@ -251,6 +277,36 @@ describe('Route.Challenge.Repository', () => {
         expect(randomChallenge.testCases).toEqual([{ input: 'vis-2', output: 'out-2' }]);
         expect(randomChallenge.hiddenTestCases).toEqual([]);
       }
+    });
+
+    test('should return test cases ordered by id', async () => {
+      const user = await users.create({ username: 'test' });
+      const challenge = await repository.create({
+        ownerId: user.id,
+        title: 'Test Challenge',
+        description: 'This is a test challenge',
+        content: 'print("Hello, World!")',
+      });
+      await db
+        .insertInto('test_case')
+        .values([
+          { id: 104, challenge_id: challenge.id, input: 'hid-2', output: 'out-h2', hidden: true },
+          { id: 103, challenge_id: challenge.id, input: 'vis-2', output: 'out-2', hidden: false },
+          { id: 102, challenge_id: challenge.id, input: 'hid-1', output: 'out-h1', hidden: true },
+          { id: 101, challenge_id: challenge.id, input: 'vis-1', output: 'out-1', hidden: false },
+        ])
+        .execute();
+
+      const found = await repository.random();
+
+      expect(found?.testCases).toEqual([
+        { input: 'vis-1', output: 'out-1' },
+        { input: 'vis-2', output: 'out-2' },
+      ]);
+      expect(found?.hiddenTestCases).toEqual([
+        { input: 'hid-1', output: 'out-h1' },
+        { input: 'hid-2', output: 'out-h2' },
+      ]);
     });
 
     test('should return undefined if no challenges exist', async () => {

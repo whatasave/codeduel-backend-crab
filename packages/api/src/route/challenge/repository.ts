@@ -37,6 +37,7 @@ export class ChallengeRepository {
             .selectFrom('test_case')
             .whereRef('challenge_id', '=', 'challenge.id')
             .where('hidden', '=', false)
+            .orderBy('test_case.id')
             .select(['input', 'output'])
         ).as('test_cases')
       )
@@ -116,6 +117,7 @@ export class ChallengeRepository {
           eb
             .selectFrom('test_case')
             .whereRef('challenge_id', '=', 'challenge.id')
+            .orderBy('test_case.id')
             .select(['input', 'output', 'hidden'])
         ).as('test_cases')
       )

@@ -2,11 +2,12 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 
 import type { Database } from '@codeduel-backend-crab/database';
 
+import type { TestCase } from '@/route/challenge/data';
 import { ChallengeRepository } from '@/route/challenge/repository';
 import { UserRepository } from '@/route/user/repository';
 import { setupTestDatabase } from '@/utils/test';
 
-import type { CreateGame } from './data';
+import type { CreateGame, Game } from './data';
 import { GameRepository } from './repository';
 
 describe('Route.Game.Repository', () => {
@@ -43,6 +44,62 @@ describe('Route.Game.Repository', () => {
       userIds: [host.id],
     };
   });
+
+  const createGamesWithTestCases = async (): Promise<{ first: Game; second: Game }> => {
+    if (createGame.challengeId === undefined) throw new Error('Should never happen');
+    const otherChallenge = await challenges.create({
+      ownerId: createGame.hostId,
+      title: 'Other Challenge',
+      description: 'This is another challenge',
+      content: 'print("Hello!")',
+    });
+    // Ids differ from the challenge ids and are inserted out of order on purpose.
+    await db
+      .insertInto('test_case')
+      .values([
+        { id: 106, challenge_id: otherChallenge.id, input: 'b-2', output: 'out-b2', hidden: false },
+        { id: 105, challenge_id: otherChallenge.id, input: 'b-h', output: 'out-bh', hidden: true },
+        { id: 104, challenge_id: otherChallenge.id, input: 'b-1', output: 'out-b1', hidden: false },
+        {
+          id: 103,
+          challenge_id: createGame.challengeId,
+          input: 'a-2',
+          output: 'out-a2',
+          hidden: false,
+        },
+        {
+          id: 102,
+          challenge_id: createGame.challengeId,
+          input: 'a-h',
+          output: 'out-ah',
+          hidden: true,
+        },
+        {
+          id: 101,
+          challenge_id: createGame.challengeId,
+          input: 'a-1',
+          output: 'out-a1',
+          hidden: false,
+        },
+      ])
+      .execute();
+
+    const { game: first } = await repository.create(createGame);
+    const { game: second } = await repository.create({
+      ...createGame,
+      challengeId: otherChallenge.id,
+    });
+    return { first, second };
+  };
+
+  const firstTestCases = [
+    { input: 'a-1', output: 'out-a1' },
+    { input: 'a-2', output: 'out-a2' },
+  ];
+  const secondTestCases = [
+    { input: 'b-1', output: 'out-b1' },
+    { input: 'b-2', output: 'out-b2' },
+  ];
 
   describe('create', () => {
     test('should create a game', async () => {
@@ -140,6 +197,16 @@ describe('Route.Game.Repository', () => {
       expect(foundGame.game).toMatchObject(requiremets);
       expect(foundGame.game.host.id).toBe(createGame.hostId);
       expect(foundGame.game.challenge.id).toBe(game.challenge.id);
+    });
+
+    test('should only return the visible test cases of the challenge, ordered by id', async () => {
+      const { first, second } = await createGamesWithTestCases();
+
+      const foundFirst = await repository.byId(first.id);
+      const foundSecond = await repository.byId(second.id);
+
+      expect(foundFirst?.game.challenge.testCases).toEqual(firstTestCases);
+      expect(foundSecond?.game.challenge.testCases).toEqual(secondTestCases);
     });
 
     test('should return undefined if challenge not found', async () => {
@@ -249,6 +316,18 @@ describe('Route.Game.Repository', () => {
       if (!games[0]) throw new Error('Game not found');
 
       expect(games[0].game.host.id).toBe(user.id);
+    });
+
+    test('should only return the visible test cases of each challenge, ordered by id', async () => {
+      const { first, second } = await createGamesWithTestCases();
+
+      const games = await repository.byUserId(createGame.hostId);
+
+      expect(games).toHaveLength(2);
+      const testCasesOf = (id: Game['id']): TestCase[] | undefined =>
+        games.find(({ game }) => game.id === id)?.game.challenge.testCases;
+      expect(testCasesOf(first.id)).toEqual(firstTestCases);
+      expect(testCasesOf(second.id)).toEqual(secondTestCases);
     });
   });
 });

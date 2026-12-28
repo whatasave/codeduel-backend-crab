@@ -13,7 +13,7 @@ import { createCookie, parseCookies } from '@/utils/cookie';
 import { getIp } from '@/utils/ip';
 
 import type { Config } from './config';
-import type { JwtRefreshToken } from './data';
+import { AuthNotFoundError, type AuthSession, type JwtRefreshToken } from './data';
 import { GithubAuthProvider } from './github/provider';
 import { GitlabAuthProvider } from './gitlab/provider';
 import type { AuthProvider } from './provider';
@@ -149,16 +149,26 @@ export class AuthController {
           const tokenId = randomUUIDv7();
           const ip = getIp(request.headers);
           const userAgent = request.headers.get('user-agent') ?? undefined;
-          const session = await this.service.createSession(
-            {
+          let session: AuthSession;
+          try {
+            session = await this.service.createSession(
+              {
+                userId: user.id,
+                provider,
+                ip,
+                userAgent,
+                tokenId,
+              },
+              logger
+            );
+          } catch (error) {
+            if (!(error instanceof AuthNotFoundError)) throw error;
+            logger.warn('callback.authNotFound', 'user deleted during login', {
               userId: user.id,
               provider,
-              ip,
-              userAgent,
-              tokenId,
-            },
-            logger
-          );
+            });
+            return { status: 400, body: 'Account no longer exists' };
+          }
 
           const accessToken = await this.service.accessToken(
             user,

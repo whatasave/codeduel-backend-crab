@@ -26,4 +26,8 @@ export async function down(db: Kysely<unknown>): Promise<void> {
     .ifExists()
     .execute();
   await db.schema.alterTable(AUTH_TABLE_NAME).dropConstraint(AUTH_PK).ifExists().execute();
+
+  await sql`ALTER TABLE auth ALTER COLUMN user_id SET DEFAULT nextval('auth_user_id_seq'::regclass)`.execute(
+    db
+  );
 }

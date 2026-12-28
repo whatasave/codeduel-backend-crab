@@ -191,8 +191,8 @@ describe('Route.User.Repository', () => {
       const anonymized = await repository.byId(created.id);
       expect(anonymized).toMatchObject({
         id: created.id,
-        username: `deleted-${created.id}`,
-        name: `deleted-${created.id}`,
+        username: `deleted:${created.id}`,
+        name: `deleted:${created.id}`,
         avatar: undefined,
         backgroundImage: undefined,
         biography: undefined,
@@ -210,6 +210,18 @@ describe('Route.User.Repository', () => {
         .execute();
       expect(authRows).toEqual([]);
       expect(sessionRows).toEqual([]);
+    });
+
+    test('should delete a user even if another one is named deleted-<id>', async () => {
+      const created = await repository.create({ username: 'to-delete-2' });
+      const other = await repository.create({ username: `deleted-${created.id}` });
+
+      expect(await repository.softDeleteById(created.id)).toBeTrue();
+
+      expect(await repository.byId(created.id)).toMatchObject({
+        username: `deleted:${created.id}`,
+      });
+      expect(await repository.byId(other.id)).toEqual(other);
     });
 
     test('should return false when user does not exist', async () => {

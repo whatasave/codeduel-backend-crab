@@ -53,12 +53,14 @@ export class UserRepository {
 
   async softDeleteById(id: User['id']): Promise<boolean> {
     return await this.database.transaction().execute(async (tx) => {
+      // GitHub and GitLab usernames cannot contain ':', so this never collides with a real one
+      const anonymousName = `deleted:${id}`;
       const updated = await tx
         .updateTable('user')
         .where('id', '=', id)
         .set({
-          username: `deleted-${id}`,
-          name: `deleted-${id}`,
+          username: anonymousName,
+          name: anonymousName,
           avatar: null,
           background_image: null,
           biography: null,

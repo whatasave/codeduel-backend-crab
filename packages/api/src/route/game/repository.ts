@@ -55,7 +55,8 @@ export class GameRepository {
     });
   }
 
-  async create(newGame: NewGame): Promise<GameWithUsersData> {
+  /** Returns `undefined` if a game with the same unique id already exists. */
+  async create(newGame: NewGame): Promise<GameWithUsersData | undefined> {
     return await this.db.transaction().execute(async (tx) => {
       const created = await tx
         .insertInto('game')
@@ -74,8 +75,10 @@ export class GameRepository {
           duration: newGame.gameDuration,
           ended_at: newGame.ended ? new Date().toISOString() : null,
         }))
+        .onConflict((oc) => oc.column('unique_id').doNothing())
         .returning('id')
-        .executeTakeFirstOrThrow();
+        .executeTakeFirst();
+      if (!created) return undefined;
 
       await tx
         .insertInto('game_user')
@@ -232,7 +235,7 @@ export class GameRepository {
   static selectToUserData(gameUser: Select<'game_user'> & { user: Select<'user'> }): UserData {
     return {
       user: UserRepository.selectToUserListItem(gameUser.user),
-      code: gameUser.code ?? undefined,
+      code: gameUser.show_code ? (gameUser.code ?? undefined) : undefined,
       language: gameUser.language ?? undefined,
       testsPassed: gameUser.tests_passed,
       submittedAt: gameUser.submitted_at ?? undefined,

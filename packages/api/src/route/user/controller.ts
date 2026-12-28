@@ -5,6 +5,7 @@ import { Type } from '@sinclair/typebox';
 
 import { loggerDecorator } from '@/middleware/logger';
 import type { AuthMiddleware } from '@/route/auth/middleware';
+import { PathId } from '@/utils/id';
 
 import { User, UserListItem } from './data';
 import type { UserService } from './service';
@@ -66,7 +67,7 @@ export class UserController {
       method: 'GET',
       path: '/:id',
       schema: {
-        params: { id: Type.Number() },
+        params: { id: PathId },
         response: {
           200: User,
           404: Type.Undefined(),

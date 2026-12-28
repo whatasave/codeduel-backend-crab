@@ -73,7 +73,6 @@ describe('Route.Game.Service', () => {
 
   describe('create', () => {
     test('should create a game splitting the allowed languages', async () => {
-      spyOn(repository, 'byUniqueId').mockResolvedValue(undefined);
       const spyCreate = spyOn(repository, 'create').mockResolvedValue(mockGame);
 
       const game = await service.create(createGame);
@@ -86,11 +85,9 @@ describe('Route.Game.Service', () => {
     });
 
     test('should return undefined if the game already exists', async () => {
-      spyOn(repository, 'byUniqueId').mockResolvedValue(mockGame);
-      const spyCreate = spyOn(repository, 'create');
+      spyOn(repository, 'create').mockResolvedValue(undefined);
 
       expect(await service.create(createGame)).toBeUndefined();
-      expect(spyCreate).not.toHaveBeenCalled();
     });
   });
 

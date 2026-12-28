@@ -291,4 +291,70 @@ describe('Route.Game.Controller', () => {
       expect(await response.json()).toEqual([mockGameOfUser]);
     });
   });
+
+  describe('invalid ids', () => {
+    test.each(['1.5', 'true', '1e2', '0x1', '0', '-1', '01', '2147483648', 'abc'])(
+      'should reject the user id %s',
+      async (id) => {
+        const spy = spyOn(service, 'byUserId').mockResolvedValue([]);
+
+        const response = await router.handle(new Request(`http://localhost/user/${id}`));
+
+        expect(response.status).toBe(400);
+        expect(spy).not.toHaveBeenCalled();
+      }
+    );
+
+    test('should reject a game id that is not a uuid', async () => {
+      const spies = [
+        spyOn(service, 'byUniqueId').mockResolvedValue(mockGame),
+        spyOn(service, 'updateSubmission').mockResolvedValue(true),
+        spyOn(service, 'endGame').mockResolvedValue(true),
+      ];
+      const submission = { userId: 1, code: 'print(1)', language: 'python', testsPassed: 1 };
+
+      for (const request of [
+        new Request('http://localhost/1'),
+        new Request('http://localhost/1/results'),
+        new Request('http://localhost/1/submit', json('PATCH', submission)),
+        new Request('http://localhost/1/endgame', json('PATCH', {})),
+      ]) {
+        expect((await router.handle(request)).status).toBe(400);
+      }
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    });
+
+    test('should reject a decimal user id in a submission', async () => {
+      const spy = spyOn(service, 'updateSubmission').mockResolvedValue(true);
+
+      const response = await router.handle(
+        new Request(
+          `http://localhost/${uniqueId}/submit`,
+          json('PATCH', { userId: 1.5, code: 'print(1)', language: 'python', testsPassed: 1 })
+        )
+      );
+
+      expect(response.status).toBe(400);
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    test('should not round a decimal lobby id to another game', async () => {
+      spyOn(authService, 'verifySession').mockResolvedValue({
+        id: 1,
+        username: 'testuser',
+        permissions: [],
+        sessionId: 1,
+      });
+      const spy = spyOn(service, 'shareCode').mockResolvedValue(false);
+
+      await router.handle(
+        new Request(
+          'http://localhost/sharecode',
+          json('PATCH', { lobbyId: 1.5, showCode: true }, authHeaders())
+        )
+      );
+
+      expect(spy).not.toHaveBeenCalledWith(1, 1, true, expect.any(Object));
+    });
+  });
 });

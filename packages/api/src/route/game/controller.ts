@@ -5,13 +5,13 @@ import { Type } from '@sinclair/typebox';
 
 import { loggerDecorator } from '@/middleware/logger';
 import type { AuthMiddleware } from '@/route/auth/middleware';
-import { User } from '@/route/user/data';
+import { PathId } from '@/utils/id';
 
 import {
   CreateGame,
-  Game,
   GameWithUserData,
   GameWithUsersData,
+  PathUniqueId,
   ShareCodeRequest,
   UpdateSubmission,
 } from './data';
@@ -76,7 +76,7 @@ export class GameController {
       method: 'GET',
       path: '/:uniqueId',
       schema: {
-        params: { uniqueId: Game.properties.uniqueId },
+        params: { uniqueId: PathUniqueId },
         response: {
           200: GameWithUsersData,
           404: Type.Undefined(),
@@ -96,7 +96,7 @@ export class GameController {
       method: 'GET',
       path: '/:uniqueId/results',
       schema: {
-        params: { uniqueId: Game.properties.uniqueId },
+        params: { uniqueId: PathUniqueId },
         response: {
           200: GameWithUsersData,
           404: Type.Undefined(),
@@ -116,7 +116,7 @@ export class GameController {
       method: 'PATCH',
       path: '/:uniqueId/submit',
       schema: {
-        params: { uniqueId: Game.properties.uniqueId },
+        params: { uniqueId: PathUniqueId },
         body: UpdateSubmission,
         response: {
           204: Type.Undefined(),
@@ -137,7 +137,7 @@ export class GameController {
       method: 'PATCH',
       path: '/:uniqueId/endgame',
       schema: {
-        params: { uniqueId: Game.properties.uniqueId },
+        params: { uniqueId: PathUniqueId },
         response: {
           204: Type.Undefined(),
           404: Type.Undefined(),
@@ -185,7 +185,7 @@ export class GameController {
       method: 'GET',
       path: '/user/:userId',
       schema: {
-        params: { userId: User.properties.id },
+        params: { userId: PathId },
         response: {
           200: Type.Array(GameWithUserData),
         },

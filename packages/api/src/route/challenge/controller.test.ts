@@ -314,4 +314,31 @@ describe('Route.Challenge.Controller', () => {
       expect(response.status).toBe(404);
     });
   });
+
+  describe('invalid ids', () => {
+    test.each(['1.5', 'true', '1e2', '0x1', '0', '-1', '01', '2147483648', 'abc'])(
+      'should reject the id %s',
+      async (id) => {
+        authenticate(1, ['update:any', 'delete:any']);
+        const spies = [
+          spyOn(service, 'byId').mockResolvedValue(mockChallengeSummary),
+          spyOn(service, 'update').mockResolvedValue(mockChallenge),
+          spyOn(service, 'delete').mockResolvedValue(true),
+        ];
+
+        for (const method of ['GET', 'PUT', 'DELETE']) {
+          const response = await router.handle(
+            new Request(`http://localhost/${id}`, {
+              method,
+              headers: new Headers(authHeaders()),
+              body: method === 'PUT' ? JSON.stringify(challengeBody) : undefined,
+            })
+          );
+
+          expect(response.status).toBe(400);
+        }
+        for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      }
+    );
+  });
 });

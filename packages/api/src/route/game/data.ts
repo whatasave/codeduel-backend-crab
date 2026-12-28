@@ -2,6 +2,7 @@ import { Type, type Static } from '@sinclair/typebox';
 
 import { Challenge, ChallengeSummary } from '@/route/challenge/data';
 import { User, UserListItem } from '@/route/user/data';
+import { Id } from '@/utils/id';
 
 export type Mode = Static<typeof Mode>;
 export const Mode = Type.Object({
@@ -19,7 +20,7 @@ export const DEFAULT_MODE: Mode = {
 
 export type Game = Static<typeof Game>;
 export const Game = Type.Object({
-  id: Type.Integer(),
+  id: Id,
   /** Id of the lobby the game was played in. */
   uniqueId: Type.String(),
   challenge: ChallengeSummary,
@@ -30,6 +31,11 @@ export const Game = Type.Object({
   duration: Type.Integer(),
   allowedLanguages: Type.Array(Type.String()),
   createdAt: Type.String({ format: 'date-time' }),
+});
+
+/** Unique id of a game in a path: the lobby creates them as UUIDs. */
+export const PathUniqueId = Type.String({
+  pattern: '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$',
 });
 
 export type UserData = Static<typeof UserData>;

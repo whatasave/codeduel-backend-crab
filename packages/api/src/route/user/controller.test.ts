@@ -160,4 +160,17 @@ describe('Route.User.Controller', () => {
     expect(response.status).toEqual(200);
     expect(await response.json()).toEqual(mockUser);
   });
+
+  test.each(['1.5', 'true', '1e2', '0x1', '0', '-1', '01', '2147483648', 'abc'])(
+    'should reject the id %s',
+    async (id) => {
+      const spy = spyOn(service, 'byId').mockResolvedValue(undefined);
+      spy.mockClear();
+
+      const response = await router.handle(new Request(`http://localhost/${id}`));
+
+      expect(response.status).toBe(400);
+      expect(spy).not.toHaveBeenCalled();
+    }
+  );
 });

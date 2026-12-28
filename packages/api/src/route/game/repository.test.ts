@@ -6,9 +6,9 @@ import type { Challenge } from '@/route/challenge/data';
 import { ChallengeRepository } from '@/route/challenge/repository';
 import type { User } from '@/route/user/data';
 import { UserRepository } from '@/route/user/repository';
-import { setupTestDatabase } from '@/utils/test';
+import { createTestDatabase, setupTestDatabase } from '@/utils/test';
 
-import { DEFAULT_MODE } from './data';
+import { DEFAULT_MODE, type GameWithUsersData } from './data';
 import { GameRepository, type NewGame } from './repository';
 
 describe('Route.Game.Repository', () => {
@@ -21,6 +21,12 @@ describe('Route.Game.Repository', () => {
   let guest: User;
   let challenge: Challenge;
   let newGame: NewGame;
+
+  const create = async (game: NewGame): Promise<GameWithUsersData> => {
+    const created = await repository.create(game);
+    if (!created) throw new Error('Game already exists');
+    return created;
+  };
 
   beforeEach(async () => {
     db = await setupTestDatabase();
@@ -58,7 +64,7 @@ describe('Route.Game.Repository', () => {
 
   describe('create', () => {
     test('should create a game', async () => {
-      const { game, userData } = await repository.create(newGame);
+      const { game, userData } = await create(newGame);
 
       expect(game).toMatchObject({
         uniqueId: newGame.uniqueId,
@@ -90,13 +96,13 @@ describe('Route.Game.Repository', () => {
     });
 
     test('should create a game with random challenge', async () => {
-      const { game } = await repository.create({ ...newGame, challengeId: undefined });
+      const { game } = await create({ ...newGame, challengeId: undefined });
 
       expect(game.challenge.id).toBe(challenge.id);
     });
 
     test('should ignore duplicated users', async () => {
-      const { userData } = await repository.create({
+      const { userData } = await create({
         ...newGame,
         users: [host.id, host.id],
       });
@@ -105,25 +111,35 @@ describe('Route.Game.Repository', () => {
     });
 
     test('should create an already ended game', async () => {
-      const { game } = await repository.create({ ...newGame, ended: true });
+      const { game } = await create({ ...newGame, ended: true });
 
       expect(game.ended).toBe(true);
     });
 
-    test('should fail on duplicated unique id', async () => {
-      await repository.create(newGame);
+    test('should create only one game when created concurrently', async () => {
+      // A second pool, because the tests may use a single connection per pool.
+      const otherDb = createTestDatabase();
+      try {
+        const games = await Promise.all([
+          repository.create(newGame),
+          new GameRepository(otherDb).create({ ...newGame, users: [guest.id] }),
+        ]);
 
-      const error = await repository.create(newGame).then(
-        () => undefined,
-        (error: unknown) => error
-      );
-      expect(error).toBeInstanceOf(Error);
+        const created = games.filter((game) => game !== undefined);
+        expect(created).toHaveLength(1);
+        expect(await repository.all()).toEqual(created);
+
+        const players = await db.selectFrom('game_user').select('user_id').execute();
+        expect(players).toHaveLength(created[0]?.userData.length ?? 0);
+      } finally {
+        await otherDb.destroy();
+      }
     });
   });
 
   describe('byUniqueId', () => {
     test('should get a game by unique id', async () => {
-      const created = await repository.create(newGame);
+      const created = await create(newGame);
 
       const found = await repository.byUniqueId(newGame.uniqueId);
 
@@ -141,8 +157,8 @@ describe('Route.Game.Repository', () => {
 
   describe('all', () => {
     test('should get all the games, newest first', async () => {
-      const first = await repository.create(newGame);
-      const second = await repository.create({ ...newGame, uniqueId: 'second' });
+      const first = await create(newGame);
+      const second = await create({ ...newGame, uniqueId: 'second' });
 
       expect(await repository.all()).toEqual([second, first]);
     });
@@ -151,6 +167,7 @@ describe('Route.Game.Repository', () => {
   describe('updateSubmission', () => {
     test('should update the submission of a player', async () => {
       await repository.create(newGame);
+      await repository.shareCode(newGame.uniqueId, guest.id, true);
       const submittedAt = new Date().toISOString();
 
       const updated = await repository.updateSubmission(
@@ -233,7 +250,7 @@ describe('Route.Game.Repository', () => {
     });
 
     test('should share the code by numeric id', async () => {
-      const { game } = await repository.create(newGame);
+      const { game } = await create(newGame);
 
       expect(await repository.shareCode(game.id, guest.id, true)).toBe(true);
     });
@@ -243,9 +260,36 @@ describe('Route.Game.Repository', () => {
     });
   });
 
+  describe('private code', () => {
+    const codes = async (): Promise<(string | undefined)[]> => {
+      const detail = await repository.byUniqueId(newGame.uniqueId);
+      const [listed] = await repository.all();
+      const [played] = await repository.byUserId(guest.id);
+      return [detail?.userData, listed?.userData, played && [played.userData]].map(
+        (userData) => userData?.find((data) => data.user.id === guest.id)?.code
+      );
+    };
+
+    test('should return the code only while it is shared', async () => {
+      await repository.create(newGame);
+      await repository.updateSubmission(
+        newGame.uniqueId,
+        { userId: guest.id, code: 'print(1)', language: 'python', testsPassed: 2 },
+        new Date().toISOString()
+      );
+      expect(await codes()).toEqual([undefined, undefined, undefined]);
+
+      await repository.shareCode(newGame.uniqueId, guest.id, true);
+      expect(await codes()).toEqual(['print(1)', 'print(1)', 'print(1)']);
+
+      await repository.shareCode(newGame.uniqueId, guest.id, false);
+      expect(await codes()).toEqual([undefined, undefined, undefined]);
+    });
+  });
+
   describe('byUserId', () => {
     test('should get the games of a user with their data', async () => {
-      const first = await repository.create(newGame);
+      const first = await create(newGame);
       await repository.create({ ...newGame, uniqueId: 'host-only', users: [host.id] });
 
       const games = await repository.byUserId(guest.id);

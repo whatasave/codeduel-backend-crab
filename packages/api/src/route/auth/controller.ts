@@ -44,7 +44,8 @@ export class AuthController {
 
   setup(): NodeBuilder {
     return routes({ middleware: loggerDecorator(this.logger) })
-      .use(this.login())
+      .use(this.login('/:provider'))
+      .use(this.login('/:provider/login'))
       .use(this.callback())
       .use(this.validateToken)
       .use(this.refresh('GET'))
@@ -53,11 +54,11 @@ export class AuthController {
       .use(this.logout('POST'));
   }
 
-  login(): NodeBuilder<{ logger: Logger }> {
+  login(path: '/:provider' | '/:provider/login'): NodeBuilder<{ logger: Logger }> {
     return route<{ logger: Logger }>(
       validated({
         method: 'GET',
-        path: '/:provider/login',
+        path,
         schema: {
           params: {
             provider: this.ProviderName,

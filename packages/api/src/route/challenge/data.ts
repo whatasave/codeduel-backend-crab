@@ -1,6 +1,7 @@
 import { Type, type Static } from '@sinclair/typebox';
 
 import { User, UserListItem } from '@/route/user/data';
+import { Id } from '@/utils/id';
 
 export type TestCase = Static<typeof TestCase>;
 export const TestCase = Type.Object({
@@ -10,7 +11,7 @@ export const TestCase = Type.Object({
 
 export type Challenge = Static<typeof Challenge>;
 export const Challenge = Type.Object({
-  id: Type.Integer(),
+  id: Id,
   ownerId: User.properties.id,
   title: Type.String(),
   description: Type.String(),

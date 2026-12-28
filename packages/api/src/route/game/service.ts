@@ -32,16 +32,14 @@ export class GameService {
 
   /** Returns `undefined` if a game with the same unique id already exists. */
   async create(createGame: CreateGame, logger?: Logger): Promise<GameWithUsersData | undefined> {
-    const existing = await this.gameRepository.byUniqueId(createGame.uniqueId);
-    if (existing) {
-      logger?.warn('create.conflict', 'game already exists', { uniqueId: createGame.uniqueId });
-      return undefined;
-    }
-
     const game = await this.gameRepository.create({
       ...createGame,
       allowedLanguages: GameService.parseAllowedLanguages(createGame.allowedLanguages),
     });
+    if (!game) {
+      logger?.warn('create.conflict', 'game already exists', { uniqueId: createGame.uniqueId });
+      return undefined;
+    }
     logger?.info('create.success', 'game created', {
       gameId: game.game.id,
       uniqueId: game.game.uniqueId,

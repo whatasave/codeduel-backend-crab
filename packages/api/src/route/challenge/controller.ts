@@ -7,8 +7,9 @@ import { loggerDecorator } from '@/middleware/logger';
 import type { SessionUser } from '@/route/auth/data';
 import type { AuthMiddleware } from '@/route/auth/middleware';
 import type { Permissions } from '@/route/permission/permissions';
+import { PathId } from '@/utils/id';
 
-import { ChallengeBody, ChallengeDetailed, ChallengeSummary, Challenge } from './data';
+import { ChallengeBody, ChallengeDetailed, ChallengeSummary } from './data';
 import type { ChallengeService } from './service';
 
 export class ChallengeController {
@@ -33,7 +34,7 @@ export class ChallengeController {
       method: 'GET',
       path: '/:id',
       schema: {
-        params: { id: Challenge.properties.id },
+        params: { id: PathId },
         response: {
           200: ChallengeSummary,
           404: Type.Undefined(),
@@ -94,7 +95,7 @@ export class ChallengeController {
         path: '/:id',
         middleware: this.authMiddleware.requireAuth(),
         schema: {
-          params: { id: Challenge.properties.id },
+          params: { id: PathId },
           body: ChallengeBody,
           response: {
             204: Type.Undefined(),
@@ -122,7 +123,7 @@ export class ChallengeController {
         path: '/:id',
         middleware: this.authMiddleware.requireAuth(),
         schema: {
-          params: { id: Challenge.properties.id },
+          params: { id: PathId },
           response: {
             204: Type.Undefined(),
             403: Type.Undefined(),

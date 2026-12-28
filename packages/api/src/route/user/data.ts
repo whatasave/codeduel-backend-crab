@@ -1,8 +1,10 @@
 import { Type, type Static } from '@sinclair/typebox';
 
+import { Id } from '@/utils/id';
+
 export type User = Static<typeof User>;
 export const User = Type.Object({
-  id: Type.Number(),
+  id: Id,
   username: Type.String(),
 
   name: Type.Optional(Type.String()),

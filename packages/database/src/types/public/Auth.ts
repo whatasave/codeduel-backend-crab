@@ -3,7 +3,7 @@ import type { ColumnType, Selectable, Insertable, Updateable } from 'kysely';
 
 /** Represents the table public.auth */
 export default interface AuthTable {
-  user_id: ColumnType<UserId, UserId | undefined, UserId>;
+  user_id: ColumnType<UserId, UserId, UserId>;
 
   provider: ColumnType<string, string, string>;
 

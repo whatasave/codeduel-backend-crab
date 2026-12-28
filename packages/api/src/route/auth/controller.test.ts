@@ -21,7 +21,8 @@ import { UserService } from '@/route/user/service';
 
 import type { Config } from './config';
 import { AuthController } from './controller';
-import type { AuthSession, JwtRefreshToken } from './data';
+import { AuthNotFoundError, type AuthSession, type JwtRefreshToken } from './data';
+import { GithubAuthProvider } from './github/provider';
 import type { AuthRepository } from './repository';
 import { AuthService } from './service';
 
@@ -155,6 +156,50 @@ describe('Route.Auth.Controller', () => {
         expect(location.searchParams.get('redirect_uri')).toEqual(expectedCallbackUri);
       }
     );
+  });
+
+  describe('GET /:provider/callback', () => {
+    const mockDate = new Date('2023-10-01T12:00:00Z').toISOString();
+    const user: User = { id: 1, username: 'username', createdAt: mockDate, updatedAt: mockDate };
+
+    test('should return 400 when the user is deleted during login', async () => {
+      const state = Buffer.from(
+        JSON.stringify({ csrfToken: 'csrf', redirect: 'https://example.com' })
+      ).toString('base64url');
+      const spyCreateUser = spyOn(GithubAuthProvider.prototype, 'createUser').mockResolvedValue({
+        providerId: 11,
+        createUser: { username: user.username },
+      });
+      const spyCreateForce = spyOn(service, 'createForce').mockResolvedValue({
+        user,
+        auth: {
+          userId: user.id,
+          provider: 'github',
+          providerId: 11,
+          createdAt: mockDate,
+          updatedAt: mockDate,
+        },
+        permissions: [],
+      });
+      const spyCreateSession = spyOn(service, 'createSession').mockRejectedValue(
+        new AuthNotFoundError(user.id, 'github')
+      );
+
+      const response = await router.handle(
+        new Request(`http://localhost/github/callback?code=code&state=${state}`, {
+          headers: { cookie: `${config.providers.stateCookie.name}=${state}` },
+        })
+      );
+
+      expect(spyCreateSession).toHaveBeenCalledTimes(1);
+      expect(response.status).toEqual(400);
+      expect(await response.json()).toEqual('Account no longer exists');
+      expect(response.headers.get('set-cookie')).toBeNull();
+
+      spyCreateUser.mockRestore();
+      spyCreateForce.mockRestore();
+      spyCreateSession.mockRestore();
+    });
   });
 
   describe('POST /refresh', () => {

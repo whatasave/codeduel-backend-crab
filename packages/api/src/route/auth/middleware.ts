@@ -16,6 +16,43 @@ type AuthResult = { user: SessionUser; response?: never } | { user?: never; resp
 export class AuthMiddleware {
   constructor(private readonly service: AuthService) {}
 
+  clearSessionCookies(): string[] {
+    return this.service.clearSessionCookies();
+  }
+
+  optionalAuth(): MiddlewareWrapper<
+    { user: SessionUser | null; permissions: Permissions | null },
+    { logger: Logger }
+  > {
+    return middleware<
+      { user: SessionUser | null; permissions: Permissions | null },
+      { logger: Logger }
+    >(async (next, context) => {
+      const { logger, request } = context;
+      const cookies = parseCookies(request.headers.get('cookie'));
+      const user = await this.userSession(cookies, logger);
+      if (!user) {
+        return await next({ ...context, user: null, permissions: null });
+      }
+
+      if (
+        !SAFE_METHODS.has(request.method.toUpperCase()) &&
+        !this.service.verifyCsrfRequest(request.headers, cookies, user.sessionId)
+      ) {
+        logger.warn('optionalAuth.invalidCsrf', 'missing or invalid csrf token', {
+          userId: user.id,
+          method: request.method,
+        });
+        return json({
+          status: 403,
+          body: { error: 'Invalid or missing CSRF token', code: 'INVALID_CSRF_TOKEN' },
+        });
+      }
+
+      return await next({ ...context, user, permissions: new Permissions(user.permissions) });
+    });
+  }
+
   requireAuth(): MiddlewareWrapper<
     { user: SessionUser; permissions: Permissions },
     { logger: Logger }

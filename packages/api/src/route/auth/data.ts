@@ -118,3 +118,13 @@ export const CreateContext = Type.Object({
   user: User,
   permissions: Type.Array(Permission),
 });
+
+export class AuthNotFoundError extends Error {
+  constructor(
+    public userId: User['id'],
+    public provider: Provider['name']
+  ) {
+    super(`User ${userId} is not linked to provider ${provider}`);
+    this.name = 'AuthNotFoundError';
+  }
+}

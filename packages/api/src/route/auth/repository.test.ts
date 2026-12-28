@@ -1,11 +1,18 @@
 import { afterEach, beforeAll, describe, expect, jest, test } from 'bun:test';
 
-import type { Database } from '@codeduel-backend-crab/database';
+import { createDatabase, loadConfig, sql, type Database } from '@codeduel-backend-crab/database';
 
 import type { CreateUser, User } from '@/route/user/data';
+import { UserRepository } from '@/route/user/repository';
 import { setupTestDatabase } from '@/utils/test';
 
-import type { Auth, AuthSession, CreateAuthSession, Provider } from './data';
+import {
+  AuthNotFoundError,
+  type Auth,
+  type AuthSession,
+  type CreateAuthSession,
+  type Provider,
+} from './data';
 import { AuthRepository } from './repository';
 
 describe('Route.Auth.Repository', () => {
@@ -143,6 +150,34 @@ describe('Route.Auth.Repository', () => {
         username: exUser.username,
       });
     });
+
+    test('should reject duplicate provider and provider_id', async () => {
+      const error = await db
+        .insertInto('auth')
+        .values({
+          user_id: mockUsers[1]?.id ?? 2,
+          provider: mockAuths[0]?.provider ?? 'px',
+          provider_id: mockAuths[0]?.providerId ?? 11,
+        })
+        .execute()
+        .catch((e: unknown) => e);
+
+      expect(error).toMatchObject({ constraint: 'uq_auth_provider_provider_id' });
+    });
+
+    test('should reject a second account of the same provider for a user', async () => {
+      const error = await db
+        .insertInto('auth')
+        .values({
+          user_id: mockUsers[0]?.id ?? 1,
+          provider: mockAuths[0]?.provider ?? 'px',
+          provider_id: 5555,
+        })
+        .execute()
+        .catch((e: unknown) => e);
+
+      expect(error).toMatchObject({ constraint: 'pk_auth' });
+    });
   });
 
   describe('auth session', () => {
@@ -195,6 +230,65 @@ describe('Route.Auth.Repository', () => {
         ip: newSession.ip,
         userAgent: newSession.userAgent,
       });
+    });
+
+    test('should reject session when the user is not linked to the provider', async () => {
+      const error = await repository
+        .createSession({ userId: exUser.id, tokenId: 'jti-unlinked', provider: 'py' })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(AuthNotFoundError);
+      expect(await repository.sessionByTokenId('jti-unlinked')).toBeUndefined();
+    });
+
+    test('should reject session when the user is deleted concurrently', async () => {
+      const { user } = await repository.create(
+        { name: 'px', userId: 777 },
+        { username: 'deleted-while-logging-in' },
+        1
+      );
+      const control = createDatabase({ ...loadConfig(), maxConnections: 2 });
+      const deleting = createDatabase({ ...loadConfig(), maxConnections: 1 });
+      const waitForBlocked = async (count: number): Promise<void> => {
+        for (let attempt = 0; attempt < 400; attempt++) {
+          const { rows } = await sql<{ blocked: number }>`
+            SELECT count(*)::int AS blocked FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+          `.execute(control);
+          if (rows[0]?.blocked === count) return;
+          await Bun.sleep(10);
+        }
+        throw new Error(`Expected ${count} blocked queries`);
+      };
+
+      try {
+        // Holding the auth row stops the deletion after it has locked the user
+        const blocker = await control.startTransaction().execute();
+        let deletion: Promise<unknown>;
+        let session: Promise<unknown>;
+        try {
+          await blocker
+            .selectFrom('auth')
+            .selectAll()
+            .where('user_id', '=', user.id)
+            .forUpdate()
+            .execute();
+          deletion = new UserRepository(deleting).softDeleteById(user.id).catch((e: unknown) => e);
+          await waitForBlocked(1);
+          session = repository
+            .createSession({ userId: user.id, tokenId: 'jti-race', provider: 'px' })
+            .catch((e: unknown) => e);
+          await waitForBlocked(2);
+        } finally {
+          await blocker.rollback().execute();
+        }
+
+        expect(await deletion).toBeTrue();
+        expect(await session).toBeInstanceOf(AuthNotFoundError);
+        expect(await repository.sessionByTokenId('jti-race')).toBeUndefined();
+      } finally {
+        await Promise.all([control.destroy(), deleting.destroy()]);
+      }
     });
 
     test('should get session by token id', async () => {

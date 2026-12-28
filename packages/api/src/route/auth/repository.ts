@@ -6,15 +6,16 @@ import { PermissionRepository } from '@/route/permission/repository';
 import { UserNameAlreadyExistsError, type CreateUser } from '@/route/user/data';
 import { UserRepository } from '@/route/user/repository';
 
-import type {
-  Auth,
-  AuthSession,
-  CreateAuthSession,
-  CreateContext,
-  ExpiredTokensCleanup,
-  Provider,
-  RefreshTokenRotation,
-  RotateRefreshToken,
+import {
+  AuthNotFoundError,
+  type Auth,
+  type AuthSession,
+  type CreateAuthSession,
+  type CreateContext,
+  type ExpiredTokensCleanup,
+  type Provider,
+  type RefreshTokenRotation,
+  type RotateRefreshToken,
 } from './data';
 
 export class AuthRepository {
@@ -125,20 +126,40 @@ export class AuthRepository {
     logger?.debug('createSession.persisting', 'persisting new session', {
       userId: session.userId,
     });
-    const newSession = await this.database
-      .insertInto('auth_session')
-      .values({
-        user_id: session.userId,
-        token_id: session.tokenId,
-        ip: session.ip,
-        user_agent: session.userAgent,
-        provider: session.provider,
-        expires_at: session.expiresAt,
-      })
-      .returningAll()
-      .executeTakeFirstOrThrow();
+    return await this.database.transaction().execute(async (tx) => {
+      // Wait for a concurrent user deletion, locking `user` before `auth` like softDeleteById.
+      // The auth check must be a separate query to see what that deletion committed.
+      await tx
+        .selectFrom('user')
+        .select('id')
+        .where('id', '=', session.userId)
+        .forUpdate()
+        .executeTakeFirst();
 
-    return this.selectToSession(newSession);
+      const auth = await tx
+        .selectFrom('auth')
+        .select('user_id')
+        .where('user_id', '=', session.userId)
+        .where('provider', '=', session.provider)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!auth) throw new AuthNotFoundError(session.userId, session.provider);
+
+      const newSession = await tx
+        .insertInto('auth_session')
+        .values({
+          user_id: session.userId,
+          token_id: session.tokenId,
+          ip: session.ip,
+          user_agent: session.userAgent,
+          provider: session.provider,
+          expires_at: session.expiresAt,
+        })
+        .returningAll()
+        .executeTakeFirstOrThrow();
+
+      return this.selectToSession(newSession);
+    });
   }
 
   async sessionByTokenId(

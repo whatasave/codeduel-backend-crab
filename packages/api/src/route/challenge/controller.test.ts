@@ -166,6 +166,18 @@ describe('Route.Challenge.Controller', () => {
       expect(await response.json()).toEqual(mockChallenge);
     });
 
+    test('should ignore ownerId in the body', async () => {
+      const spyCreate = spyOn(service, 'create').mockResolvedValue(mockChallenge);
+
+      const response = await router.handle(
+        authRequest('POST', '/', { body: { ...mockCreateChallenge, ownerId: 2 } })
+      );
+
+      expect(spyCreate).toHaveBeenCalledTimes(1);
+      expect(spyCreate.mock.calls[0]?.[0].ownerId).toBe(1);
+      expect(response.status).toBe(201);
+    });
+
     test('should return 401 when unauthenticated', async () => {
       const spyCreate = spyOn(service, 'create');
       const response = await router.handle(
@@ -217,6 +229,15 @@ describe('Route.Challenge.Controller', () => {
       expect(spyById).toHaveBeenCalledTimes(1);
       expect(spyById).toHaveBeenCalledWith(1, expect.any(Object));
       expect(response.status).toBe(404);
+    });
+
+    test('should return 400 when id is not an integer', async () => {
+      const spyById = spyOn(service, 'byId');
+
+      const response = await router.handle(new Request('http://localhost/1.5', { method: 'GET' }));
+
+      expect(response.status).toBe(400);
+      expect(spyById).not.toHaveBeenCalled();
     });
   });
 
@@ -282,6 +303,10 @@ describe('Route.Challenge.Controller', () => {
       const response = await router.handle(authRequest('PUT', '/', { body: updatedChallenge }));
 
       expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({
+        error: 'Not allowed to update this challenge',
+        code: 'FORBIDDEN',
+      });
       expect(spyUpdate).not.toHaveBeenCalled();
     });
 
@@ -295,6 +320,10 @@ describe('Route.Challenge.Controller', () => {
       const response = await router.handle(authRequest('PUT', '/', { body: updatedChallenge }));
 
       expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({
+        error: 'Not allowed to update this challenge',
+        code: 'FORBIDDEN',
+      });
       expect(spyUpdate).not.toHaveBeenCalled();
     });
 
@@ -308,6 +337,43 @@ describe('Route.Challenge.Controller', () => {
 
       expect(response.status).toBe(404);
       expect(spyUpdate).not.toHaveBeenCalled();
+    });
+
+    test('should update own challenge with only update:any permission', async () => {
+      spyOn(authService, 'verifySession').mockResolvedValue(
+        makeSessionUser(1, [permissions.updateAny])
+      );
+      spyOn(service, 'byId').mockResolvedValue(mockChallengeWithUserAndTestCases);
+      const spyUpdate = spyOn(service, 'update').mockResolvedValue(mockChallenge);
+
+      const response = await router.handle(authRequest('PUT', '/', { body: updatedChallenge }));
+
+      expect(spyUpdate).toHaveBeenCalledTimes(1);
+      expect(response.status).toBe(200);
+    });
+
+    test('should return 403 when CSRF token is missing', async () => {
+      const spyById = spyOn(service, 'byId');
+      const spyUpdate = spyOn(service, 'update');
+
+      const response = await router.handle(
+        authRequest('PUT', '/', { body: updatedChallenge, withCsrf: false })
+      );
+
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ code: 'INVALID_CSRF_TOKEN' });
+      expect(spyById).not.toHaveBeenCalled();
+      expect(spyUpdate).not.toHaveBeenCalled();
+    });
+
+    test('should return 404 when challenge disappears before the update', async () => {
+      spyOn(service, 'byId').mockResolvedValue(mockChallengeWithUserAndTestCases);
+      const spyUpdate = spyOn(service, 'update').mockResolvedValue(undefined);
+
+      const response = await router.handle(authRequest('PUT', '/', { body: updatedChallenge }));
+
+      expect(spyUpdate).toHaveBeenCalledTimes(1);
+      expect(response.status).toBe(404);
     });
   });
 
@@ -350,6 +416,10 @@ describe('Route.Challenge.Controller', () => {
       const response = await router.handle(authRequest('DELETE', '/1'));
 
       expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({
+        error: 'Not allowed to delete this challenge',
+        code: 'FORBIDDEN',
+      });
       expect(spyDelete).not.toHaveBeenCalled();
     });
 
@@ -363,6 +433,10 @@ describe('Route.Challenge.Controller', () => {
       const response = await router.handle(authRequest('DELETE', '/1'));
 
       expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({
+        error: 'Not allowed to delete this challenge',
+        code: 'FORBIDDEN',
+      });
       expect(spyDelete).not.toHaveBeenCalled();
     });
 
@@ -373,6 +447,52 @@ describe('Route.Challenge.Controller', () => {
       const response = await router.handle(authRequest('DELETE', '/999'));
 
       expect(response.status).toBe(404);
+      expect(spyDelete).not.toHaveBeenCalled();
+    });
+
+    test('should delete own challenge with only delete:any permission', async () => {
+      spyOn(authService, 'verifySession').mockResolvedValue(
+        makeSessionUser(1, [permissions.deleteAny])
+      );
+      spyOn(service, 'byId').mockResolvedValue(mockChallengeWithUserAndTestCases);
+      const spyDelete = spyOn(service, 'delete').mockResolvedValue(true);
+
+      const response = await router.handle(authRequest('DELETE', '/1'));
+
+      expect(spyDelete).toHaveBeenCalledTimes(1);
+      expect(response.status).toBe(204);
+    });
+
+    test('should return 403 when CSRF token is missing', async () => {
+      const spyById = spyOn(service, 'byId');
+      const spyDelete = spyOn(service, 'delete');
+
+      const response = await router.handle(authRequest('DELETE', '/1', { withCsrf: false }));
+
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ code: 'INVALID_CSRF_TOKEN' });
+      expect(spyById).not.toHaveBeenCalled();
+      expect(spyDelete).not.toHaveBeenCalled();
+    });
+
+    test('should return 404 when challenge disappears before the delete', async () => {
+      spyOn(service, 'byId').mockResolvedValue(mockChallengeWithUserAndTestCases);
+      const spyDelete = spyOn(service, 'delete').mockResolvedValue(false);
+
+      const response = await router.handle(authRequest('DELETE', '/1'));
+
+      expect(spyDelete).toHaveBeenCalledTimes(1);
+      expect(response.status).toBe(404);
+    });
+
+    test('should return 400 when id is not an integer', async () => {
+      const spyById = spyOn(service, 'byId');
+      const spyDelete = spyOn(service, 'delete');
+
+      const response = await router.handle(authRequest('DELETE', '/1.5'));
+
+      expect(response.status).toBe(400);
+      expect(spyById).not.toHaveBeenCalled();
       expect(spyDelete).not.toHaveBeenCalled();
     });
   });

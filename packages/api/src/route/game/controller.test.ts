@@ -233,6 +233,33 @@ describe('Route.Game.Controller', () => {
       expect(result.body).toBeNull();
     });
 
+    test('should ignore userId in the body', async () => {
+      spyOn(authService, 'verifySession').mockResolvedValue({
+        id: 1,
+        username: 'testuser',
+        permissions: [],
+        sessionId: 1,
+      });
+      const spyShareCode = spyOn(service, 'shareCode').mockResolvedValue();
+      const csrfToken = authService.csrfToken(1);
+
+      const result = await router.handle(
+        new Request('http://localhost/sharecode', {
+          method: 'POST',
+          headers: new Headers({
+            'Content-Type': 'application/json',
+            cookie: `${authConfig.accessToken.cookie.name}=access-token; ${authConfig.csrfToken.cookie.name}=${csrfToken}`,
+            [authConfig.csrfToken.headerName]: csrfToken,
+          }),
+          body: JSON.stringify({ ...shareCodeBody, userId: 2 }),
+        })
+      );
+
+      expect(spyShareCode).toHaveBeenCalledTimes(1);
+      expect(spyShareCode.mock.calls[0]?.[0].userId).toBe(1);
+      expect(result.status).toBe(204);
+    });
+
     test('should return 401 when unauthenticated', async () => {
       const spyShareCode = spyOn(service, 'shareCode');
 

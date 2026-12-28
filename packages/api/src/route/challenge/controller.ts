@@ -15,6 +15,14 @@ import {
 } from './data';
 import type { ChallengeService } from './service';
 
+// Not Type.Integer(): params are converted before validation, which would turn "1.5" into 1.
+const ChallengeId = Type.Number({ multipleOf: 1, minimum: 1, maximum: 2147483647 });
+
+const ForbiddenResponse = Type.Object({
+  error: Type.String(),
+  code: Type.Union([Type.Literal('FORBIDDEN'), Type.Literal('INVALID_CSRF_TOKEN')]),
+});
+
 export class ChallengeController {
   constructor(
     private readonly challengeService: ChallengeService,
@@ -37,7 +45,7 @@ export class ChallengeController {
       method: 'GET',
       path: '/:id',
       schema: {
-        params: { id: Type.Number() },
+        params: { id: ChallengeId },
         response: {
           200: ChallengeWithUserAndTestCases,
           404: Type.Undefined(),
@@ -105,7 +113,7 @@ export class ChallengeController {
           body: UpdateChallenge,
           response: {
             200: Challenge,
-            403: Type.Undefined(),
+            403: ForbiddenResponse,
             404: Type.Undefined(),
           },
         },
@@ -126,7 +134,10 @@ export class ChallengeController {
               userId: user.id,
               challengeId: body.id,
             });
-            return { status: 403 };
+            return {
+              status: 403,
+              body: { error: 'Not allowed to update this challenge', code: 'FORBIDDEN' as const },
+            };
           }
 
           const challenge = await this.challengeService.update(body, logger);
@@ -144,10 +155,10 @@ export class ChallengeController {
         path: '/:id',
         middleware: this.authMiddleware.requireAuth(),
         schema: {
-          params: { id: Type.Number() },
+          params: { id: ChallengeId },
           response: {
             204: Type.Undefined(),
-            403: Type.Undefined(),
+            403: ForbiddenResponse,
             404: Type.Undefined(),
           },
         },
@@ -169,7 +180,10 @@ export class ChallengeController {
               userId: user.id,
               challengeId: id,
             });
-            return { status: 403 };
+            return {
+              status: 403,
+              body: { error: 'Not allowed to delete this challenge', code: 'FORBIDDEN' as const },
+            };
           }
 
           const deleted = await this.challengeService.delete(id, logger);

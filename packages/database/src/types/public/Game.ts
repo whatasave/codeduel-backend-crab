@@ -1,4 +1,5 @@
 import type { ChallengeId } from './Challenge';
+import type { GameModeId } from './GameMode';
 import type { UserId } from './User';
 import type { ColumnType, Selectable, Insertable, Updateable } from 'kysely';
 
@@ -11,6 +12,8 @@ export default interface GameTable {
   challenge_id: ColumnType<ChallengeId, ChallengeId, ChallengeId>;
 
   host_id: ColumnType<UserId, UserId, UserId>;
+
+  mode_id: ColumnType<GameModeId | null, GameModeId | null | undefined, GameModeId | null>;
 
   ended_at: ColumnType<string | null, string | null, string | null>;
 

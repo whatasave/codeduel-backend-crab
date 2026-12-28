@@ -5,6 +5,7 @@ import type { default as ChallengeTable } from './Challenge';
 import type { default as UserTable } from './User';
 import type { default as UserPermissionTable } from './UserPermission';
 import type { default as GameUserTable } from './GameUser';
+import type { default as GameModeTable } from './GameMode';
 import type { default as GameTable } from './Game';
 import type { default as RolePermissionTable } from './RolePermission';
 import type { default as AuthTable } from './Auth';
@@ -25,6 +26,8 @@ export default interface PublicSchema {
   user_permission: UserPermissionTable;
 
   game_user: GameUserTable;
+
+  game_mode: GameModeTable;
 
   game: GameTable;
 

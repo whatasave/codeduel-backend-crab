@@ -2,7 +2,9 @@ import { afterEach, beforeAll, describe, expect, jest, spyOn, test } from 'bun:t
 
 import type { Database } from '@codeduel-backend-crab/database';
 
-import type { Game, GameOfUser, GameWithUserData, UpdateGameUser } from './data';
+import type { User } from '@/route/user/data';
+
+import type { Game, GameMode, GameOfUser, GameWithUserData, UpdateGameUser } from './data';
 import { GameRepository } from './repository';
 import { GameService } from './service';
 
@@ -10,14 +12,23 @@ describe('Route.Game.Service', () => {
   let repository: GameRepository;
   let service: GameService;
 
+  const mockUser: User = {
+    id: 1,
+    username: 'testuser',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const mockMode: GameMode = {
+    id: 1,
+    name: 'speed',
+    description: 'The shortest time wins.',
+  };
+
   const mockGame: Game = {
     id: 1,
-    host: {
-      id: 1,
-      username: 'testuser',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
+    host: mockUser,
+    mode: mockMode,
     challenge: {
       id: 1,
       title: 'Test Challenge',
@@ -25,12 +36,7 @@ describe('Route.Game.Service', () => {
       content: 'print("Hello, World!")',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      owner: {
-        id: 1,
-        username: 'testuser',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      },
+      owner: mockUser,
       testCases: [
         {
           input: 'input',
@@ -47,7 +53,7 @@ describe('Route.Game.Service', () => {
     game: mockGame,
     users: [
       {
-        userId: 1,
+        user: mockUser,
         showCode: false,
         testsPassed: 0,
         code: 'print("Hello, World!")',
@@ -58,7 +64,7 @@ describe('Route.Game.Service', () => {
   const mockGamesOfUser: GameOfUser = {
     game: mockGame,
     user: {
-      userId: 1,
+      user: mockUser,
       showCode: false,
       testsPassed: 0,
       code: 'print("Hello, World!")',
@@ -74,10 +80,33 @@ describe('Route.Game.Service', () => {
     jest.restoreAllMocks();
   });
 
+  describe('all', () => {
+    test('should get all games', async () => {
+      const spyAll = spyOn(repository, 'all').mockResolvedValue([mockGameWithUsers]);
+
+      const games = await service.all();
+
+      expect(spyAll).toHaveBeenCalledTimes(1);
+      expect(games).toEqual([mockGameWithUsers]);
+    });
+  });
+
+  describe('modes', () => {
+    test('should get all game modes', async () => {
+      const spyModes = spyOn(repository, 'modes').mockResolvedValue([mockMode]);
+
+      const modes = await service.modes();
+
+      expect(spyModes).toHaveBeenCalledTimes(1);
+      expect(modes).toEqual([mockMode]);
+    });
+  });
+
   describe('create', () => {
     const createGame = {
       challengeId: 1,
       hostId: 1,
+      modeId: 1,
       duration: 60,
       maxPlayers: 2,
       allowedLanguages: ['python', 'javascript'],
@@ -130,23 +159,24 @@ describe('Route.Game.Service', () => {
       testsPassed: 1,
       code: 'print("Hello, World!")',
       language: 'python',
+      matchRank: 1,
     };
 
     test('should update game user submission', async () => {
-      const spyUpdate = spyOn(repository, 'updateUser').mockResolvedValue();
+      const spyUpdate = spyOn(repository, 'updateUser').mockResolvedValue(true);
 
-      await service.updateSubmission(updateGameUser);
+      const updated = await service.updateSubmission(updateGameUser);
 
+      expect(updated).toBeTrue();
       expect(spyUpdate).toHaveBeenCalledWith(updateGameUser, expect.any(String));
     });
 
-    test('should throw error if game user not found', async () => {
-      const spyUpdate = spyOn(repository, 'updateUser').mockRejectedValue(
-        new Error('Game user not found')
-      );
+    test('should return false if game user not found', async () => {
+      const spyUpdate = spyOn(repository, 'updateUser').mockResolvedValue(false);
 
-      expect(service.updateSubmission(updateGameUser)).rejects.toThrow('Game user not found');
+      const updated = await service.updateSubmission(updateGameUser);
 
+      expect(updated).toBeFalse();
       expect(spyUpdate).toHaveBeenCalledWith(updateGameUser, expect.any(String));
     });
   });
@@ -159,41 +189,50 @@ describe('Route.Game.Service', () => {
     };
 
     test('should share code', async () => {
-      const spyShareCode = spyOn(repository, 'shareCode').mockResolvedValue();
+      const spyShareCode = spyOn(repository, 'shareCode').mockResolvedValue(true);
 
-      await service.shareCode(shareCode);
+      const updated = await service.shareCode(shareCode);
 
+      expect(updated).toBeTrue();
       expect(spyShareCode).toHaveBeenCalledWith(shareCode);
     });
 
-    test('should throw error if game user not found', async () => {
-      const spyShareCode = spyOn(repository, 'shareCode').mockRejectedValue(
-        new Error('Game user not found')
-      );
+    test('should return false if game user not found', async () => {
+      const spyShareCode = spyOn(repository, 'shareCode').mockResolvedValue(false);
 
-      expect(service.shareCode(shareCode)).rejects.toThrow('Game user not found');
+      const updated = await service.shareCode(shareCode);
 
+      expect(updated).toBeFalse();
       expect(spyShareCode).toHaveBeenCalledWith(shareCode);
     });
   });
 
   describe('endGame', () => {
     test('should end a game', async () => {
-      const spyEndGame = spyOn(repository, 'endGame').mockResolvedValue();
+      const spyEndGame = spyOn(repository, 'endGame').mockResolvedValue('ended');
 
-      await service.endGame(1);
+      const result = await service.endGame(1);
 
+      expect(result).toBe('ended');
       expect(spyEndGame).toHaveBeenCalledWith(1);
     });
 
-    test('should throw error if game not found', async () => {
-      const spyEndGame = spyOn(repository, 'endGame').mockRejectedValue(
-        new Error('Game not found')
-      );
+    test('should return not_found if game not found', async () => {
+      const spyEndGame = spyOn(repository, 'endGame').mockResolvedValue('not_found');
 
-      expect(service.endGame(999)).rejects.toThrow('Game not found');
+      const result = await service.endGame(999);
 
+      expect(result).toBe('not_found');
       expect(spyEndGame).toHaveBeenCalledWith(999);
+    });
+
+    test('should return already_ended if game already ended', async () => {
+      const spyEndGame = spyOn(repository, 'endGame').mockResolvedValue('already_ended');
+
+      const result = await service.endGame(1);
+
+      expect(result).toBe('already_ended');
+      expect(spyEndGame).toHaveBeenCalledWith(1);
     });
   });
 

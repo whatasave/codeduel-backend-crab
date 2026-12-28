@@ -16,6 +16,8 @@ export default interface GameUserTable {
 
   show_code: ColumnType<boolean, boolean | undefined, boolean>;
 
+  match_rank: ColumnType<number | null, number | null | undefined, number | null>;
+
   submitted_at: ColumnType<string | null, string | null, string | null>;
 }
 
